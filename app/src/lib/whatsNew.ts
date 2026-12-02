@@ -1,3 +1,4 @@
+import { readyToPlayLive } from '@/lib/ready';
 import { clubDay } from '@/lib/schedule';
 
 // "What's new": a short note about an update, shown once to each player on
@@ -5,7 +6,8 @@ import { clubDay } from '@/lib/schedule';
 // To announce an update, put a new entry first in UPDATES with a new id:
 // everyone who hasn't seen it gets it once, until its `until` day, after which
 // it's no longer news. One note a visit, the newest first: a player who missed
-// two gets the other one on their next visit.
+// two gets the other one on their next visit. A note with `live` waits until
+// its feature answers (the app can go live before the server side does).
 
 export type Update = {
   id: string; // new for each announcement: remembered once seen
@@ -16,6 +18,8 @@ export type Update = {
   points: { icon: string; text: string }[];
   // A button that closes it and takes the player to the feature (a card on Home).
   action?: { label: string; to: HomeSection };
+  // Whether the feature is there yet; until it is, the note isn't shown.
+  live?: () => Promise<boolean>;
 };
 
 export type HomeSection = 'ready' | 'challenges';
@@ -39,6 +43,7 @@ export const UPDATES: Update[] = [
       },
     ],
     action: { label: 'Show me', to: 'ready' },
+    live: readyToPlayLive,
   },
   {
     id: '2026-11-weekly-challenges',
@@ -89,12 +94,17 @@ export function markUpdateSeen(userId: string, id: string): void {
   }
 }
 
-// The update to show this player now: the newest that's still news and that
-// they haven't seen on this device.
-export function dueUpdate(userId: string, now: number = Date.now()): Update | null {
+// The update to show this player now: the newest that's still news, that
+// they haven't seen on this device, and whose feature is there.
+export async function nextUpdate(userId: string, now: number = Date.now()): Promise<Update | null> {
   const today = clubDay(now);
   const seen = readSeen(userId);
-  return UPDATES.find((u) => today <= u.until && !seen.includes(u.id)) ?? null;
+  for (const u of UPDATES) {
+    if (today > u.until || seen.includes(u.id)) continue;
+    if (u.live && !(await u.live().catch(() => false))) continue;
+    return u;
+  }
+  return null;
 }
 
 // "Show me": Home scrolls to that card when it next shows (now, if it's on

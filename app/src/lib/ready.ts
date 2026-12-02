@@ -36,6 +36,14 @@ export type PingResult = {
 
 const one = <T>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
 
+// Whether the server side is there yet (0032 deployed; the app can go live
+// first): until then its What's new note waits.
+export async function readyToPlayLive(): Promise<boolean> {
+  if (DEMO) return true;
+  const { error } = await supabase.from('ready_to_play').select('player_id').limit(1);
+  return !error;
+}
+
 // Who's ready today (for the leaderboard's 🟢).
 export async function fetchReadyIds(): Promise<Set<string>> {
   if (DEMO) return demo.demoReadyIds();
