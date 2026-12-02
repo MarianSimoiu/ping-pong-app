@@ -83,6 +83,17 @@ export function challengesReminder(o: { opponents: string[] }): PushMessage {
   };
 }
 
+// To a player who's ready to play (migration 0032), pinged by another. A
+// newer ping from the same player replaces an older one.
+export function playPing(o: { from: string; fromId: string }): PushMessage {
+  return {
+    title: `🏓 ${o.from} wants to play`,
+    body: `${o.from} is ready for a game now. Open the app to see who else is ready.`,
+    url: '/',
+    tag: `ping-${o.fromId}`,
+  };
+}
+
 // To the player who recorded a singles match, if the opponent declines it.
 export function singlesDeclined(o: Result & { matchId: string; opponent: string }): PushMessage {
   return {

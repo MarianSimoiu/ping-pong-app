@@ -49,6 +49,7 @@ supabase functions serve   # serves the Edge Functions locally
    supabase functions deploy push-subscription
    supabase functions deploy challenge-settings
    supabase functions deploy challenge-notices --no-verify-jwt
+   supabase functions deploy ready-to-play
    ```
 
    Or skip the local CLI entirely: the **Deploy Supabase** GitHub workflow
@@ -129,6 +130,7 @@ Otherwise the link lands on the wrong page and the reset can't finish.
 | `0029_next_match_asap.sql` | once play has started, a tournament match whose two players are known gets the first free time from then on (11:00–18:00 weekdays, 15 minutes ahead, the same day if there's room) instead of its round's planned day; at the draw nothing changes; `tournament_rounds.fixed` marks the rounds whose days an admin set (`set_round_dates`), which keep their matches within them |
 | `0030_third_place.sql` | a third-place match between the two semifinal losers: the last round's slot 1, beside the final (slot 0). Each semifinal's loser is seated as it's decided (`seat_third_place`); it gets its time ahead of the final; the tournament completes once both are played. Tournaments being played get theirs on deploy; finished ones keep both bronzes. `tournament_honours`, `tournament_podium` (one bronze, the third-place winner's) and `achievement_progress` (Supernova, Dark Horse) take the final as slot 0 |
 | `0031_weekly_challenges.sql` | weekly challenges: players who switch them on (`challenge_players`, via the `challenge-settings` function) get 3 opponents a week (`challenges`, made by `make_challenges`: least played in 3 months, not last week's, within ~300 rating, active players only); a challenge match (`matches.challenge`, best of 3 or 5) settles one on confirm, and a winner's gain is boosted ×1.25, ×1.5, ×2 (`rating_events.challenge_multiplier`). Every hour `pg_cron` runs `run_challenges`, which makes what's missing and calls `challenge-notices` (Monday's list, Thursday's reminder) |
+| `0032_ready_to_play.sql` | "ready to play": a player's switch for today (`ready_to_play.ready_on`, the club day, so it's off the next day by itself), set through the `ready-to-play` function (`set_ready`); pings to play (`play_pings`, `ping_players`): only to players ready today, not yourself, the same player at most once every 30 minutes (`ping_cooldown()`), and pinging makes you ready. Who's ready is readable by everyone signed in; a ping only by its two players |
 
 ### Club time zone
 

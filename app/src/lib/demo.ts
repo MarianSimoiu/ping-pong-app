@@ -11,6 +11,7 @@ import {
   type ChallengeState,
 } from '@/lib/challengeRules';
 import type { DoublesPendingMatch, RankedTeam, Team } from '@/lib/doubles';
+import type { PingResult, ReadyState } from '@/lib/ready';
 import type { LeaderboardEntry, HistoryPoint, MatchHistoryItem, SeasonEntry } from '@/lib/leaderboard';
 import {
   addDays,
@@ -449,6 +450,58 @@ export function demoSetChallenges(on: boolean, startThisWeek: boolean): string |
     }));
   }
   return challengeStart;
+}
+
+// --- ready to play -----------------------------------------------------------
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+// You're ready (and Ben pinged you); so are Ana, Dana (one of your
+// challenges) and Ben. Ben has notifications off.
+let meReadySince: string | null = minutesAgo(25);
+const readyOthers: { id: string; since: string }[] = [
+  { id: 'p2', since: minutesAgo(95) },
+  { id: 'p5', since: minutesAgo(40) },
+  { id: 'p3', since: minutesAgo(14) },
+];
+const pingsToMe = [{ fromId: 'p3', at: minutesAgo(12) }];
+const myPings: Record<string, string> = {};
+const WITHOUT_NOTIFICATIONS = ['p3'];
+
+export function demoReadyState(): ReadyState {
+  const now = Date.now();
+  return {
+    today: clubDay(now),
+    meSince: meReadySince,
+    others: readyOthers.map(({ id, since }) => {
+      const p = byId(id)!;
+      return { playerId: id, name: p.name, avatarUrl: p.avatarUrl ?? null, rating: p.rating, since };
+    }),
+    pingedAt: Object.fromEntries(Object.entries(myPings).filter(([, at]) => now - Date.parse(at) < 30 * 60_000)),
+    pingsToMe: pingsToMe.map(({ fromId, at }) => ({ fromId, name: byId(fromId)!.name, at })),
+  };
+}
+
+export const demoReadyIds = (): Set<string> =>
+  new Set([...readyOthers.map((r) => r.id), ...(meReadySince ? [DEMO_ME] : [])]);
+
+export function demoSetReady(on: boolean): string | null {
+  meReadySince = on ? (meReadySince ?? new Date().toISOString()) : null;
+  return meReadySince;
+}
+
+// The server's rules (0032): only ready players, not yourself, once every 30
+// minutes each; pinging makes you ready.
+export function demoPing(ids: string[]): PingResult[] {
+  demoSetReady(true);
+  const now = Date.now();
+  return [...new Set(ids)].map((id): PingResult => {
+    const base = { playerId: id, pinged: false, notified: false };
+    if (id === DEMO_ME) return { ...base, reason: 'yourself' };
+    if (!readyOthers.some((r) => r.id === id)) return { ...base, reason: 'not ready' };
+    if (myPings[id] && now - Date.parse(myPings[id]) < 30 * 60_000) return { ...base, reason: 'pinged recently' };
+    myPings[id] = new Date(now).toISOString();
+    return { playerId: id, pinged: true, reason: null, notified: !WITHOUT_NOTIFICATIONS.includes(id) };
+  });
 }
 
 // --- doubles -----------------------------------------------------------------

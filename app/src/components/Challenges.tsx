@@ -158,11 +158,13 @@ export function ChallengeStartChoice({ c }: { c: Challenges }) {
 export function ChallengesCard({
   c,
   waitingWith,
+  readyIds,
   onRecord,
   onHowItWorks,
 }: {
   c: Challenges;
   waitingWith: Set<string>; // opponents with a challenge match waiting to be confirmed
+  readyIds?: Set<string>; // players ready to play today (🟢)
   onRecord: (opponentId: string) => void;
   onHowItWorks: () => void;
 }) {
@@ -182,7 +184,13 @@ export function ChallengesCard({
         <Text style={styles.note}>You’re out from next week. This week’s still count.</Text>
       )}
       {s.mine.map((m) => (
-        <OpponentRow key={m.opponentId} m={m} waiting={waitingWith.has(m.opponentId)} onRecord={onRecord} />
+        <OpponentRow
+          key={m.opponentId}
+          m={m}
+          waiting={waitingWith.has(m.opponentId)}
+          ready={!!readyIds?.has(m.opponentId)}
+          onRecord={onRecord}
+        />
       ))}
       {s.pickedBy.length > 0 && (
         <Text style={styles.pickedBy}>
@@ -202,10 +210,12 @@ export function ChallengesCard({
 function OpponentRow({
   m,
   waiting,
+  ready,
   onRecord,
 }: {
   m: ChallengeOpponent;
   waiting: boolean;
+  ready: boolean;
   onRecord: (opponentId: string) => void;
 }) {
   const styles = useStyles();
@@ -217,6 +227,11 @@ function OpponentRow({
         <Text style={styles.name} numberOfLines={1}>
           {m.name}
         </Text>
+        {ready && m.result === null && (
+          <Text style={styles.readyDot} accessibilityLabel="ready to play today">
+            🟢
+          </Text>
+        )}
         {m.rating !== null && <Text style={styles.rating}>{Math.round(m.rating)}</Text>}
       </PlayerLink>
       {m.result === 'won' ? (
@@ -275,6 +290,7 @@ function createStyles(colors: Colors) {
     who: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
     name: { color: colors.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
     rating: { color: colors.textMuted, fontSize: 12 },
+    readyDot: { fontSize: 10 },
     outcome: { fontSize: 13, fontWeight: '600' },
     won: { color: colors.success },
     lost: { color: colors.danger },
