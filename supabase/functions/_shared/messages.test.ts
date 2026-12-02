@@ -12,6 +12,7 @@ import {
   matchScheduled,
   matchTimeDeclined,
   matchTimeProposed,
+  playPing,
   singlesConfirmed,
   singlesDeclined,
   singlesToConfirm,
@@ -262,4 +263,13 @@ Deno.test('challenges: a challenge match to confirm, a boosted win, the week, th
     tag: 'challenges',
   });
   assertEquals(challengesReminder({ opponents: ['Cris'] }).title, '⚡ 1 challenge left this week');
+});
+
+Deno.test('ready to play: a ping', () => {
+  assertEquals(playPing({ from: 'Ana', fromId: 'p2' }), {
+    title: '🏓 Ana wants to play',
+    body: 'Ana is ready for a game now. Open the app to see who else is ready.',
+    url: '/',
+    tag: 'ping-p2',
+  });
 });

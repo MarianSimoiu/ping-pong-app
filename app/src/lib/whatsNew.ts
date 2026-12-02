@@ -1,10 +1,11 @@
 import { clubDay } from '@/lib/schedule';
 
-// "What's new": a short note about the latest update, shown once to each
-// player on each device the next time they open the app
-// (components/WhatsNewSheet.tsx). To announce an update, put a new entry
-// first in UPDATES with a new id: everyone who hasn't seen that id gets it
-// once, until its `until` day, after which it's no longer news.
+// "What's new": a short note about an update, shown once to each player on
+// each device the next time they open the app (components/WhatsNewSheet.tsx).
+// To announce an update, put a new entry first in UPDATES with a new id:
+// everyone who hasn't seen it gets it once, until its `until` day, after which
+// it's no longer news. One note a visit, the newest first: a player who missed
+// two gets the other one on their next visit.
 
 export type Update = {
   id: string; // new for each announcement: remembered once seen
@@ -13,11 +14,32 @@ export type Update = {
   title: string;
   subtitle: string;
   points: { icon: string; text: string }[];
-  // A button that closes it and takes the player to the feature.
-  action?: { label: string; to: 'challenges' };
+  // A button that closes it and takes the player to the feature (a card on Home).
+  action?: { label: string; to: HomeSection };
 };
 
+export type HomeSection = 'ready' | 'challenges';
+
 export const UPDATES: Update[] = [
+  {
+    id: '2026-12-ready-to-play',
+    until: '2027-01-15',
+    emoji: '🏓',
+    title: 'New: ready to play',
+    subtitle: 'Let others know you can play today, and see who else can.',
+    points: [
+      {
+        icon: '🟢',
+        text: 'Switch on Ready to play on Home when you can play. It stays on for the day and switches off at midnight.',
+      },
+      { icon: '👀', text: 'See who’s ready on Home, and a 🟢 by their name on the leaderboard.' },
+      {
+        icon: '📣',
+        text: 'Tap Ping to tell someone who’s ready that you want to play, or ping everyone ready at once. Only ready players can be pinged.',
+      },
+    ],
+    action: { label: 'Show me', to: 'ready' },
+  },
   {
     id: '2026-11-weekly-challenges',
     until: '2026-12-31',
@@ -43,49 +65,55 @@ export const UPDATES: Update[] = [
   },
 ];
 
+// The ids seen on this device (the first version kept just one id).
 const seenKey = (userId: string) => `pingpong.whatsNew.seen.${userId}`;
 
-function readSeen(userId: string): string | null {
+function readSeen(userId: string): string[] {
   try {
-    return globalThis.localStorage?.getItem(seenKey(userId)) ?? null;
+    const raw = globalThis.localStorage?.getItem(seenKey(userId));
+    if (!raw) return [];
+    if (!raw.startsWith('[')) return [raw];
+    const ids = JSON.parse(raw);
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
 export function markUpdateSeen(userId: string, id: string): void {
   try {
-    globalThis.localStorage?.setItem(seenKey(userId), id);
+    const seen = readSeen(userId);
+    if (!seen.includes(id)) globalThis.localStorage?.setItem(seenKey(userId), JSON.stringify([...seen, id]));
   } catch {
     // Private mode: it shows again next time, no harm.
   }
 }
 
-// The update to show this player now: the latest, while it's news, unless
-// they've seen it on this device.
+// The update to show this player now: the newest that's still news and that
+// they haven't seen on this device.
 export function dueUpdate(userId: string, now: number = Date.now()): Update | null {
-  const latest = UPDATES[0];
-  if (!latest || clubDay(now) > latest.until || readSeen(userId) === latest.id) return null;
-  return latest;
+  const today = clubDay(now);
+  const seen = readSeen(userId);
+  return UPDATES.find((u) => today <= u.until && !seen.includes(u.id)) ?? null;
 }
 
-// "Show me": Home scrolls to the challenges card when it next shows (now, if
-// it's on screen; else once it's opened).
-let challengesRequested = false;
-const challengesListeners = new Set<() => void>();
-export function requestChallengesCard(): void {
-  challengesRequested = true;
-  challengesListeners.forEach((l) => l());
+// "Show me": Home scrolls to that card when it next shows (now, if it's on
+// screen; else once it's opened).
+let requested: HomeSection | null = null;
+const sectionListeners = new Set<() => void>();
+export function requestHomeSection(section: HomeSection): void {
+  requested = section;
+  sectionListeners.forEach((l) => l());
 }
-export function takeChallengesCardRequest(): boolean {
-  const asked = challengesRequested;
-  challengesRequested = false;
-  return asked;
+export function takeHomeSectionRequest(): HomeSection | null {
+  const section = requested;
+  requested = null;
+  return section;
 }
-export function onChallengesCardRequest(listener: () => void): () => void {
-  challengesListeners.add(listener);
+export function onHomeSectionRequest(listener: () => void): () => void {
+  sectionListeners.add(listener);
   return () => {
-    challengesListeners.delete(listener);
+    sectionListeners.delete(listener);
   };
 }
 

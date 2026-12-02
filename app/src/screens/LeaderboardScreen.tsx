@@ -22,6 +22,7 @@ import {
   type LeaderboardEntry,
   type SeasonEntry,
 } from '@/lib/leaderboard';
+import { fetchReadyIds } from '@/lib/ready';
 import type { LeaderboardStackScreenProps } from '@/navigation/types';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
 
@@ -41,9 +42,12 @@ export function LeaderboardScreen({ navigation }: LeaderboardStackScreenProps<'L
   const [doubles, setDoubles] = useState<RankedTeam[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Ready to play today (🟢 by the name); the board shows without it if it fails.
+  const [readyIds, setReadyIds] = useState<Set<string>>(new Set());
 
   const load = useCallback(async (which: Tab) => {
     setLoading(true);
+    if (which !== 'doubles') fetchReadyIds().then(setReadyIds, () => {});
     try {
       setError(null);
       if (which === 'skill') setSkill(await fetchLeaderboard());
@@ -112,6 +116,7 @@ export function LeaderboardScreen({ navigation }: LeaderboardStackScreenProps<'L
                   value={String(Math.round(item.rating))}
                   valueNote={`±${Math.round(item.rd)}`}
                   muted={item.rank === null}
+                  ready={readyIds.has(item.playerId)}
                   side={<TierPill badge={badges[item.playerId]} />}
                   onPress={() => openProfile(item.playerId, item.displayName)}
                 />
@@ -138,6 +143,7 @@ export function LeaderboardScreen({ navigation }: LeaderboardStackScreenProps<'L
                 title={badges[item.playerId]?.titleLabel}
                 meta={`${item.events} ${item.events === 1 ? 'result' : 'results'} counted`}
                 value={String(item.points)}
+                ready={readyIds.has(item.playerId)}
                 onPress={() => openProfile(item.playerId, item.displayName)}
               />
             )}
@@ -210,6 +216,7 @@ function Row({
   valueNote,
   muted,
   side,
+  ready,
   onPress,
 }: {
   rank: number | null;
@@ -223,6 +230,7 @@ function Row({
   valueNote?: string;
   muted?: boolean;
   side?: React.ReactNode;
+  ready?: boolean; // ready to play today
   onPress?: () => void;
 }) {
   const { colors } = useTheme();
@@ -244,6 +252,11 @@ function Row({
           <Text style={styles.rowName} numberOfLines={1}>
             {name}
           </Text>
+          {ready ? (
+            <Text style={styles.readyDot} accessibilityLabel="ready to play today">
+              🟢
+            </Text>
+          ) : null}
         </View>
         {title ? (
           <Text style={styles.rowTitle} numberOfLines={2}>
@@ -366,6 +379,7 @@ function createStyles(colors: Colors) {
     rowMain: { flex: 1, marginLeft: spacing.sm },
     nameLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     rowName: { color: colors.text, fontSize: 17, fontWeight: '600', flexShrink: 1 },
+    readyDot: { fontSize: 10 },
     rowTitle: { color: colors.accent, fontSize: 13, fontWeight: '600', fontStyle: 'italic', marginTop: 4 },
     rowMeta: { color: colors.textMuted, fontSize: 13, marginTop: 3 },
     rowFlag: { color: colors.danger, fontSize: 13, fontWeight: '600', marginTop: 3 },

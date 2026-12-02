@@ -247,6 +247,21 @@ you. Recording against a challenge opponent asks Best of 3, Best of 5 or
 Normal match; pending matches and match history mark challenge matches (⚡,
 with a win's boost).
 
+### Ready to play
+
+A player says they can play today with the switch on Home's "Ready to play"
+card (`components/ReadyToPlay.tsx`, `lib/ready.ts`). `0032_ready_to_play.sql`
+keeps it in `ready_to_play` as the club day it's for (`ready_on`), so it's off
+the next day with nothing to switch it off. Everyone signed in sees who's
+ready (the card's list, a 🟢 by the name on the leaderboard and by a
+challenge opponent), and can ping them to play: the `ready-to-play` function
+calls `ping_players`, which pings only players ready today, not the caller,
+and the same player at most once every 30 minutes (`ping_cooldown()`), records
+each ping in `play_pings` (readable only by its two players) and makes the
+caller ready too; then it pushes "Ana wants to play" to the pinged and tells
+the caller who has notifications off (they see the ping on their card
+instead). Switching on and off is the same function (`set_ready`).
+
 ### Tiers
 
 Players on the leaderboard have a tier from their skill rating: Bronze,
@@ -331,7 +346,8 @@ draw (each player's first opponent and when), a moved kickoff, a
 cancellation, each match's time (and any change), a proposed time to answer
 or a declined one, a walkover, and admins a match not played on its day.
 `challenge-notices` sends players in weekly challenges their week's opponents
-on Monday and a reminder of the open ones on Thursday. Sending
+on Monday and a reminder of the open ones on Thursday, and `ready-to-play`
+the pings to players who are ready to play. Sending
 is standard Web Push (`_shared/webpush.ts`: RFC 8291 encryption and VAPID,
 Web Crypto only), signed with a key pair the server creates on first use and
 keeps in `push_keys`. A subscription the push service reports as gone is
@@ -353,16 +369,17 @@ development.
 ### What's new
 
 When a signed-in player opens the app (web), a short "What's new" popup
-(`components/WhatsNewSheet.tsx`) tells them about the latest update: what it
-is, where to find it, and how to switch it on or off. It shows once per
-player on each device (remembered in `pingpong.whatsNew.seen.<user id>`), and
-only until the update's `until` day. It comes about 1.5 seconds after the
+(`components/WhatsNewSheet.tsx`) tells them about an update: what it is, where
+to find it, and how to switch it on or off. Each update shows once per player
+on each device (the ids seen are remembered in
+`pingpong.whatsNew.seen.<user id>`), and only until its `until` day; one a
+visit, the newest first, so a player who missed two gets the other next time. It comes about 1.5 seconds after the
 app opens, ahead of the install, notification, tier and title popups, which
 then wait for the next visit; if one of them is already open, What's new
 waits instead. Its button can take the player to the feature (for weekly
 challenges, Home scrolled to the challenges card). To announce the next
 update, add an entry at the top of `UPDATES` in `app/src/lib/whatsNew.ts`
-with a new `id`: everyone sees it once more.
+with a new `id`.
 
 ## Security model (Row-Level Security)
 

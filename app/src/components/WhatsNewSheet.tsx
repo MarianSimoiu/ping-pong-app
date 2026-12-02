@@ -8,7 +8,7 @@ import { titlePopupThisVisit } from '@/components/TitleCelebration';
 import { useAuth } from '@/context/AuthContext';
 import { installSheetOpen } from '@/lib/install';
 import { pushPromptThisVisit } from '@/lib/push';
-import { dueUpdate, markUpdateSeen, markWhatsNewShown, requestChallengesCard, type Update } from '@/lib/whatsNew';
+import { dueUpdate, markUpdateSeen, markWhatsNewShown, requestHomeSection, type Update } from '@/lib/whatsNew';
 import { navigationRef } from '@/navigation/RootNavigator';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
 
@@ -43,9 +43,9 @@ export function WhatsNewSheet() {
     if (userId && update) markUpdateSeen(userId, update.id);
     const to = update?.action?.to;
     setUpdate(null);
-    if (go && to === 'challenges' && navigationRef.isReady()) {
+    if (go && to && navigationRef.isReady()) {
       // The Home tab (or, in it, the Home screen), scrolled to the card.
-      requestChallengesCard();
+      requestHomeSection(to);
       navigationRef.dispatch(CommonActions.navigate({ name: 'Home' }));
     }
   }

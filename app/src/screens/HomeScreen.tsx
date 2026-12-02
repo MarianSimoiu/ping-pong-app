@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AwaitingOpponentList } from '@/components/AwaitingOpponentList';
 import { ChallengesCard, useChallenges } from '@/components/Challenges';
+import { ReadyCard, useReady } from '@/components/ReadyToPlay';
 import { DoublesMatchCard, useDoublesConfirm } from '@/components/DoublesMatchCard';
 import { PendingMatchCard, useMatchConfirm } from '@/components/PendingMatchCard';
 import { useAuth } from '@/context/AuthContext';
@@ -23,7 +24,7 @@ import { fetchLeaderboard } from '@/lib/leaderboard';
 import { fetchPendingConfirmations, fetchSubmittedPending } from '@/lib/matches';
 import { fetchMyProfile } from '@/lib/players';
 import type { PendingMatch, PlayerWithRating, SubmittedPendingMatch } from '@/lib/types';
-import { onChallengesCardRequest, takeChallengesCardRequest } from '@/lib/whatsNew';
+import { onHomeSectionRequest, takeHomeSectionRequest, type HomeSection } from '@/lib/whatsNew';
 import type { HomeStackScreenProps } from '@/navigation/types';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
 
@@ -42,27 +43,33 @@ export function HomeScreen({ navigation }: HomeStackScreenProps<'Home'>) {
   const [homeTip] = useState(() => pickHomeTip());
   const challenges = useChallenges();
   const { load: loadChallenges } = challenges;
+  const ready = useReady();
+  const { load: loadReady } = ready;
 
-  // Opened on the challenges card (What's new's "Show me"): scrolls to it once
-  // it's there.
+  // Opened on a card (What's new's "Show me"): scrolls to it once it's there.
   const scrollRef = useRef<ScrollView>(null);
-  const challengesBox = useRef<{ y: number; height: number } | null>(null);
-  const wantChallenges = useRef(false);
-  const showChallenges = useCallback(() => {
-    const box = challengesBox.current;
-    if (!wantChallenges.current || !box || box.height === 0) return;
-    wantChallenges.current = false;
+  const boxes = useRef<Partial<Record<HomeSection, { y: number; height: number }>>>({});
+  const wanted = useRef<HomeSection | null>(null);
+  const showWanted = useCallback(() => {
+    const box = wanted.current && boxes.current[wanted.current];
+    if (!box || box.height === 0) return;
+    wanted.current = null;
     scrollRef.current?.scrollTo({ y: Math.max(0, box.y - spacing.md), animated: true });
   }, []);
   useEffect(() => {
     const check = () => {
-      if (!takeChallengesCardRequest()) return;
-      wantChallenges.current = true;
-      showChallenges();
+      const section = takeHomeSectionRequest();
+      if (!section) return;
+      wanted.current = section;
+      showWanted();
     };
     check();
-    return onChallengesCardRequest(check);
-  }, [showChallenges]);
+    return onHomeSectionRequest(check);
+  }, [showWanted]);
+  const onSectionLayout = (section: HomeSection) => (e: { nativeEvent: { layout: { y: number; height: number } } }) => {
+    boxes.current[section] = e.nativeEvent.layout;
+    showWanted();
+  };
 
   const load = useCallback(async () => {
     if (!session) return;
@@ -77,6 +84,7 @@ export function HomeScreen({ navigation }: HomeStackScreenProps<'Home'>) {
           fetchSubmittedPending(p.id),
           fetchDoublesToConfirm(p.id),
           loadChallenges(p.id),
+          loadReady(p.id),
         ]);
         setRank(leaderboard.find((entry) => entry.playerId === p.id)?.rank ?? null);
         setPending(toConfirm);
@@ -93,7 +101,7 @@ export function HomeScreen({ navigation }: HomeStackScreenProps<'Home'>) {
     } finally {
       setLoading(false);
     }
-  }, [session, loadChallenges]);
+  }, [session, loadChallenges, loadReady]);
 
   const singles = useMatchConfirm(load);
   const doubles = useDoublesConfirm(load);
@@ -106,6 +114,15 @@ export function HomeScreen({ navigation }: HomeStackScreenProps<'Home'>) {
   );
 
   const rating = profile?.rating;
+  // Your challenge opponents still to play, marked ⚡ among who's ready.
+  const challengeIds = useMemo(
+    () =>
+      new Set([
+        ...(challenges.state?.mine.filter((c) => c.result === null).map((c) => c.opponentId) ?? []),
+        ...(challenges.state?.pickedBy.map((p) => p.playerId) ?? []),
+      ]),
+    [challenges.state],
+  );
   // Challenge opponents with a challenge match waiting to be confirmed.
   const waitingWith = useMemo(
     () =>
@@ -202,15 +219,15 @@ export function HomeScreen({ navigation }: HomeStackScreenProps<'Home'>) {
           <Text style={styles.ctaText}>+ Record a match</Text>
         </Pressable>
 
-        <View
-          onLayout={(e) => {
-            challengesBox.current = e.nativeEvent.layout;
-            showChallenges();
-          }}
-        >
+        <View onLayout={onSectionLayout('ready')}>
+          <ReadyCard r={ready} challengeIds={challengeIds} />
+        </View>
+
+        <View onLayout={onSectionLayout('challenges')}>
           <ChallengesCard
             c={challenges}
             waitingWith={waitingWith}
+            readyIds={ready.readyIds}
             onRecord={(opponentId) => navigation.navigate('SubmitMatch', { opponentId })}
             onHowItWorks={() => navigation.navigate('HowRatingsWork')}
           />
