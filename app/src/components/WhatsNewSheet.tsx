@@ -8,7 +8,7 @@ import { titlePopupThisVisit } from '@/components/TitleCelebration';
 import { useAuth } from '@/context/AuthContext';
 import { installSheetOpen } from '@/lib/install';
 import { pushPromptThisVisit } from '@/lib/push';
-import { dueUpdate, markUpdateSeen, markWhatsNewShown, requestHomeSection, type Update } from '@/lib/whatsNew';
+import { markUpdateSeen, markWhatsNewShown, nextUpdate, requestHomeSection, type Update } from '@/lib/whatsNew';
 import { navigationRef } from '@/navigation/RootNavigator';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
 
@@ -29,14 +29,20 @@ export function WhatsNewSheet() {
 
   useEffect(() => {
     if (!userId || recovering) return;
-    const due = dueUpdate(userId);
-    if (!due) return;
-    const timer = setTimeout(() => {
+    let live = true;
+    // Picked meanwhile (whether a feature is there takes a request).
+    const pick = nextUpdate(userId).catch(() => null);
+    const timer = setTimeout(async () => {
+      const due = await pick;
+      if (!live || !due) return;
       if (installSheetOpen() || tierPopupThisVisit() || titlePopupThisVisit() || pushPromptThisVisit()) return;
       markWhatsNewShown();
       setUpdate(due);
     }, OPEN_DELAY_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [userId, recovering]);
 
   function close(go: boolean) {
