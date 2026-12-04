@@ -83,6 +83,19 @@ export function challengesReminder(o: { opponents: string[] }): PushMessage {
   };
 }
 
+// When a player's challenges changed after they were told (migration 0033:
+// players joined or left, and a pair changed), with who's still to play.
+export function challengesChanged(o: { opponents: string[] }): PushMessage {
+  return {
+    title: '⚡ Your challenges changed',
+    body: o.opponents.length
+      ? `Still to play this week: ${names(o.opponents)}.`
+      : 'Nobody left to play for now: you get new opponents when players join.',
+    url: '/',
+    tag: 'challenges',
+  };
+}
+
 // To a player who's ready to play (migration 0032), pinged by another. A
 // newer ping from the same player replaces an older one.
 export function playPing(o: { from: string; fromId: string }): PushMessage {

@@ -11,11 +11,12 @@ import {
   fetchChallengeState,
   isOn,
   nextBoost,
+  openChallenges,
   setChallenges,
   type ChallengeOpponent,
   type ChallengeState,
 } from '@/lib/challenges';
-import { showAlert } from '@/lib/platformAlert';
+import { confirmAction, showAlert } from '@/lib/platformAlert';
 import { formatDay } from '@/lib/schedule';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
 
@@ -63,17 +64,30 @@ export function useChallenges() {
   );
 
   const toggle = useCallback(
-    (on: boolean) => {
+    async (on: boolean) => {
       if (!on) {
-        if (choosing) setChoosing(false);
-        else void set(false);
+        if (choosing) {
+          setChoosing(false);
+          return;
+        }
+        // Two-way (0033): switching off calls off the ones not played yet.
+        const open = state ? openChallenges(state) : 0;
+        if (state?.twoWay && open > 0) {
+          const ok = await confirmAction(
+            'Switch off weekly challenges?',
+            `Your ${open} challenge${open === 1 ? '' : 's'} still to play this week will be called off, and your opponents get new ones.`,
+            'Switch off',
+          );
+          if (!ok) return;
+        }
+        void set(false);
       } else if (canStartThisWeek()) {
         setChoosing(true);
       } else {
         void set(true, false);
       }
     },
-    [choosing, set],
+    [choosing, set, state],
   );
 
   return {
@@ -87,13 +101,22 @@ export function useChallenges() {
   };
 }
 
-const THE_PITCH = `3 opponents a week, picked so you play people you rarely meet. Win them for bonus rating: ${boostLabel(CHALLENGE_BOOSTS[0])}, then ${boostLabel(CHALLENGE_BOOSTS[1])}, then double.`;
+const BONUS = `Win them for bonus rating: ${boostLabel(CHALLENGE_BOOSTS[0])}, then ${boostLabel(CHALLENGE_BOOSTS[1])}, then double.`;
+// Before 0033 (two-way) is live, 0031's picking.
+const thePitch = (s: ChallengeState) =>
+  s.twoWay
+    ? `Up to 3 opponents a week from the players who joined, close to your rating. ${BONUS}`
+    : `3 opponents a week, picked so you play people you rarely meet. ${BONUS}`;
 
 // One line on where you are with challenges (Home's card and Settings).
 export function challengeStatus(s: ChallengeState): string {
-  if (isOn(s) && s.startsOn! > s.week) return `You’re in from ${formatDay(s.startsOn!)}. Your 3 opponents come then.`;
+  if (isOn(s) && s.startsOn! > s.week) return `You’re in from ${formatDay(s.startsOn!)}. Your opponents come then.`;
+  if (s.twoWay && isOn(s) && !s.canPlay) return 'Play 3 matches to get challenge opponents.';
   if (s.mine.length === 0) {
-    return isOn(s) ? 'No opponents yet: not enough active players. We’ll keep looking.' : THE_PITCH;
+    if (!isOn(s)) return thePitch(s);
+    return s.twoWay
+      ? 'No opponents yet: you get them as other players join this week.'
+      : 'No opponents yet: not enough active players. We’ll keep looking.';
   }
   const wins = challengeWins(s);
   const next = nextBoost(s);
@@ -101,10 +124,25 @@ export function challengeStatus(s: ChallengeState): string {
   return wins === 3 ? 'This week · 3 of 3 won. A perfect week! 🔥' : `This week · ${wins} of ${s.mine.length} won · all played`;
 }
 
-// Settings' line: like the card's, and says when this week's run on after
-// switching off.
+// What's still to come (two-way, 0033): more opponents as players join, or
+// a change to one not played yet.
+export function challengeHint(s: ChallengeState): string | null {
+  if (!s.twoWay || !isOn(s) || s.startsOn! > s.week || !s.canPlay) return null;
+  if (s.mine.length > 0 && s.mine.length < 3) return 'More opponents come as players join.';
+  if (openChallenges(s) > 0) return 'Not played yet? An opponent can change as players join, only to someone who suits you both better.';
+  return null;
+}
+
+// After switching off mid-week: before 0033 this week's ran on; since, the
+// ones not played were called off.
+const offNote = (s: ChallengeState) =>
+  s.twoWay ? 'You switched challenges off: the ones you hadn’t played were called off.' : 'You’re out from next week. This week’s still count.';
+
+// Settings' line: like the card's, and says what happened to this week's
+// after switching off.
 export function challengeSettingHint(s: ChallengeState): string {
-  return !isOn(s) && s.mine.length > 0 ? 'Off from next week. This week’s challenges still count.' : challengeStatus(s);
+  if (isOn(s) || s.mine.length === 0) return challengeStatus(s);
+  return s.twoWay ? 'Off. The challenges you hadn’t played this week were called off.' : 'Off from next week. This week’s challenges still count.';
 }
 
 const names = (list: string[]) =>
@@ -180,9 +218,8 @@ export function ChallengesCard({
         <ChallengeSwitch c={c} />
       </View>
       {c.choosing ? <ChallengeStartChoice c={c} /> : <Text style={styles.status}>{challengeStatus(s)}</Text>}
-      {!isOn(s) && s.mine.length > 0 && !c.choosing && (
-        <Text style={styles.note}>You’re out from next week. This week’s still count.</Text>
-      )}
+      {!isOn(s) && s.mine.length > 0 && !c.choosing && <Text style={styles.note}>{offNote(s)}</Text>}
+      {!c.choosing && challengeHint(s) && <Text style={styles.note}>{challengeHint(s)}</Text>}
       {s.mine.map((m) => (
         <OpponentRow
           key={m.opponentId}

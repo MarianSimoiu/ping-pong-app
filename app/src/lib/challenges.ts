@@ -3,20 +3,31 @@ import * as demo from '@/lib/demo';
 import { DEMO } from '@/lib/env';
 import { functionErrorMessage, supabase } from '@/lib/supabase';
 
-// Weekly challenges (migration 0031, docs/RATING.md §6): loading yours and
-// switching them on or off. The rules themselves are in challengeRules.ts.
-// Switched on, a player gets 3 opponents every week (Monday to Sunday, club
-// time), picked so they play people they haven't played much. A challenge
-// match is best of 3 or 5, as the two agree.
+// Weekly challenges (migrations 0031 and 0033, docs/RATING.md §6): loading
+// yours and switching them on or off. The rules themselves are in
+// challengeRules.ts. Switched on, a player gets up to 3 opponents a week
+// (Monday to Sunday, club time) from the other players who joined, two-way:
+// each challenge is both players'. A challenge match is best of 3 or 5, as
+// the two agree.
 
 export * from '@/lib/challengeRules';
 
 const one = <T>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
 
+// Whether two-way challenges (0033) are deployed (the app can go live first).
+async function twoWayProbe(): Promise<boolean> {
+  const { error } = await supabase.from('challenge_weeks').select('changed_at').limit(1);
+  return !error;
+}
+
+export async function challengesTwoWayLive(): Promise<boolean> {
+  return DEMO ? true : twoWayProbe();
+}
+
 export async function fetchChallengeState(playerId: string): Promise<ChallengeState> {
   if (DEMO) return demo.demoChallengeState();
   const week = thisWeek();
-  const [enrolment, challenges] = await Promise.all([
+  const [enrolment, challenges, twoWay, me] = await Promise.all([
     supabase.from('challenge_players').select('starts_on').eq('player_id', playerId).maybeSingle(),
     supabase
       .from('challenges')
@@ -29,6 +40,8 @@ export async function fetchChallengeState(playerId: string): Promise<ChallengeSt
       .eq('week_start', week)
       .or(`player_id.eq.${playerId},opponent_id.eq.${playerId}`)
       .order('created_at'),
+    twoWayProbe(),
+    supabase.from('player_ratings').select('matches_played').eq('player_id', playerId).maybeSingle(),
   ]);
   if (enrolment.error) throw enrolment.error;
   if (challenges.error) throw challenges.error;
@@ -54,6 +67,8 @@ export async function fetchChallengeState(playerId: string): Promise<ChallengeSt
 
   return {
     week,
+    twoWay,
+    canPlay: ((me.data as { matches_played?: number } | null)?.matches_played ?? 0) >= 3,
     startsOn: enrolment.data?.starts_on ?? null,
     mine: mineRows.map((r): ChallengeOpponent => {
       const opponent = one<any>(r.opponent);

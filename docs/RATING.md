@@ -229,34 +229,49 @@ Ana & Cris are different teams). Implemented in
 
 ## 6. Weekly challenges
 
-Optional, and weekly (migration `0031_weekly_challenges.sql`). A player who
-switches them on, on Home or in Settings, gets **3 opponents every week**,
-Monday to Sunday in club time. Each is played as one **challenge match**,
-best of 3 or best of 5 as the two agree; winning it boosts the rating you gain.
+Optional, and weekly (migrations `0031_weekly_challenges.sql`, and
+`0033_two_way_challenges.sql` for how opponents are picked now). A player who
+switches them on, on Home or in Settings, gets **up to 3 opponents a week**,
+Monday to Sunday in club time, from the **other players who joined** that
+week: every challenge is two-way, both players' challenge. (Before 0033 any
+active player could be picked, whether or not they'd joined, and too often
+they were away that week.) Each is played as one **challenge match**, best of
+3 or best of 5 as the two agree; winning it boosts the rating you gain.
 
-**Joining.** Switched on by Wednesday, a player can start the same week (their
-3 are picked at once); otherwise they start next Monday. Switched off, they
-get no more weeks, and this week's challenges still count if played.
+**Joining and leaving.** Switched on by Wednesday, a player can start the same
+week (paired at once); otherwise they start next Monday. A player needs 3
+matches to be paired. Switching off mid-week calls off their challenges not
+played yet, and their opponents get new ones.
 
-**Picking opponents** (`make_challenges`). Only active players are picked: 3+
-matches and a match in the last 30 days (or taking part that week, then they
-mean to play). For everyone still short, every possible pick is scored and the
-lowest taken first:
+**Who suits whom** (`challenge_fit`, in rating points, lower is better):
 
-| | Score |
+| | Points |
 |---|---|
-| each confirmed match between the two in the last 90 days | +10 |
-| they were each other's challenge last week (only if nobody else will do) | +1000 |
-| more than 300 rating points apart: each 10 points over | +1 |
-| the pick takes part that week too (then it's both players' challenge) | −5 |
-| tie-break | a random fraction |
+| the two players' rating gap | the gap |
+| each confirmed match between the two in the last 90 days | +50 |
+| they were each other's challenge last week | +200 |
 
-So the people you play most come last, and 100 points over the 300 weighs
-like one more recent match. While others are free, nobody is someone else's
-pick more than 4 times a week. A newcomer can take part, but is nobody's pick
-until they have 3 matches. The hourly job runs it all week, filling only
-what's missing, so a player short on Monday can still get an opponent who
-turns up later.
+**Pairing** (`make_challenges`: on Monday, whenever someone joins or leaves,
+and every hour):
+
+1. Only two-way pairs between players in the pool (joined, 3+ matches): any
+   other not played yet goes (a player who left, or a one-sided pick from
+   before 0033).
+2. **A pair not played yet can change, only if it's better for both.** Worst
+   pair first: it gives way when each of its two players can have someone
+   with room who suits them better (by at least 10 points, so a pair doesn't
+   change over nothing); then each gets their new opponent (one new player
+   with room for two can take both). Otherwise it stays. Played pairs, and
+   ones whose challenge match is waiting to be confirmed, never change.
+3. Room left: the pairs that suit best first.
+
+So with 3 players each plays the other 2, and more come as others join; a
+player who joins late can wait if everyone else has 3 opponents and no pair
+would suit both of its players better. When a player's challenges change
+after they were told about them, they get "⚡ Your challenges changed" (with
+who's still to play) on the next hourly run between 09:00 and 21:00: not for a
+change they made themselves by switching on, and not as well as Thursday's
+reminder in the same hour, which lists who's still to play anyway.
 
 **The match.** Recorded and confirmed like any casual match, with its format:
 `resolveChallengeMatch` takes 2–0 or 2–1 in a best of 3, and 3–0, 3–1 or 3–2
@@ -286,5 +301,6 @@ the boost and the match.
 
 **Notifications** (`challenge-notices`, called by the hourly `run_challenges`
 job when something is due): "your challenges this week" on Monday from 09:00,
-and a reminder of the open ones on Thursday from 10:00, never after 21:00.
+a reminder of the open ones on Thursday from 10:00, and "your challenges
+changed" after a change, never after 21:00.
 

@@ -1,3 +1,4 @@
+import { challengesTwoWayLive } from '@/lib/challenges';
 import { readyToPlayLive } from '@/lib/ready';
 import { clubDay } from '@/lib/schedule';
 
@@ -20,11 +21,40 @@ export type Update = {
   action?: { label: string; to: HomeSection };
   // Whether the feature is there yet; until it is, the note isn't shown.
   live?: () => Promise<boolean>;
+  // Only for players who've seen this other note (a change to it).
+  after?: string;
+  // Seeing this note counts as seeing these too (it already says what they do).
+  covers?: string[];
 };
 
 export type HomeSection = 'ready' | 'challenges';
 
 export const UPDATES: Update[] = [
+  {
+    id: '2026-12-challenges-two-way',
+    until: '2027-01-15',
+    emoji: '⚡',
+    title: 'Challenges are now two-way',
+    subtitle: 'Your opponents are always players who joined that week, so they’re around to play.',
+    points: [
+      {
+        icon: '🤝',
+        text: 'Every challenge is between two players who both joined, and it counts for both: whoever wins gets the bonus.',
+      },
+      { icon: '👥', text: 'Few players joined? Fewer opponents for now: more come as others join.' },
+      {
+        icon: '🔄',
+        text: 'An opponent you haven’t played can change when players join, but only to someone who suits you both better.',
+      },
+      {
+        icon: '🔘',
+        text: 'Switching off mid-week calls off the challenges you haven’t played, and your opponents get new ones.',
+      },
+    ],
+    action: { label: 'Show me', to: 'challenges' },
+    live: challengesTwoWayLive,
+    after: '2026-11-weekly-challenges',
+  },
   {
     id: '2026-12-ready-to-play',
     until: '2027-01-15',
@@ -50,11 +80,11 @@ export const UPDATES: Update[] = [
     until: '2026-12-31',
     emoji: '⚡',
     title: 'New: weekly challenges',
-    subtitle: 'Play people you rarely meet, and win bonus rating for it.',
+    subtitle: 'Play the others who joined that week, and win bonus rating for it.',
     points: [
       {
         icon: '🎯',
-        text: 'Every Monday you get 3 opponents: active players you’ve played least. Best of 3 or best of 5, you two decide.',
+        text: 'Join for the week and get up to 3 opponents from the other players who joined, close to your rating. Best of 3 or best of 5, you two decide.',
       },
       { icon: '📈', text: 'Win them for bonus rating: +25%, then +50%, then double. A loss counts as usual.' },
       {
@@ -67,6 +97,8 @@ export const UPDATES: Update[] = [
       },
     ],
     action: { label: 'Show me', to: 'challenges' },
+    live: challengesTwoWayLive,
+    covers: ['2026-12-challenges-two-way'],
   },
 ];
 
@@ -88,7 +120,8 @@ function readSeen(userId: string): string[] {
 export function markUpdateSeen(userId: string, id: string): void {
   try {
     const seen = readSeen(userId);
-    if (!seen.includes(id)) globalThis.localStorage?.setItem(seenKey(userId), JSON.stringify([...seen, id]));
+    const more = [id, ...(UPDATES.find((u) => u.id === id)?.covers ?? [])].filter((x) => !seen.includes(x));
+    if (more.length) globalThis.localStorage?.setItem(seenKey(userId), JSON.stringify([...seen, ...more]));
   } catch {
     // Private mode: it shows again next time, no harm.
   }
@@ -100,7 +133,7 @@ export async function nextUpdate(userId: string, now: number = Date.now()): Prom
   const today = clubDay(now);
   const seen = readSeen(userId);
   for (const u of UPDATES) {
-    if (today > u.until || seen.includes(u.id)) continue;
+    if (today > u.until || seen.includes(u.id) || (u.after && !seen.includes(u.after))) continue;
     if (u.live && !(await u.live().catch(() => false))) continue;
     return u;
   }
