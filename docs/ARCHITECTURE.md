@@ -223,11 +223,16 @@ Optional, switched on from Home's card or Settings (`challenge-settings` →
 (`challenge_players`, from which Monday), each player's week
 (`challenge_weeks`, with when they were told and reminded) and the challenges
 themselves (`challenges`: one row per player per opponent per week; when both
-take part and were paired together, each has their own row). Every hour
-`pg_cron` runs `run_challenges`: `make_challenges` fills whatever this week is
-missing (the picking rules are in docs/RATING.md §6), and if a notice is due
-it calls the `challenge-notices` function, which claims the due ones
-(`claim_challenge_notices`, so each goes once) and pushes them.
+take part and were paired together, each has their own row; since
+`0033_two_way_challenges.sql` every pair is two-way, between two players who
+both joined). Every hour, and whenever someone joins or leaves,
+`make_challenges` drops pairs that aren't two-way any more, changes a pair not
+played yet only when both its players get someone better, and fills what's
+missing (the rules are in docs/RATING.md §6); `challenge_weeks.changed_at`
+notes a change. Every hour `pg_cron` runs `run_challenges`, which calls the
+`challenge-notices` function when a notice is due ("your challenges this
+week", the Thursday reminder, "your challenges changed"); it claims the due
+ones (`claim_challenge_notices`, so each goes once) and pushes them.
 
 A challenge match is a casual match with `matches.challenge` set and its
 format in `best_of` (3 or 5): `submit-match` checks the score fits

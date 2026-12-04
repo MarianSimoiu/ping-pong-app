@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { STREAK_MIN, UPSET_DELTA_THRESHOLD } from '@/lib/commentary';
 import { useBadges } from '@/context/BadgesContext';
 import { fetchCatalog, type Achievement } from '@/lib/achievements';
+import { challengesTwoWayLive } from '@/lib/challenges';
 import { MIN_MATCHES_FOR_LEADERBOARD } from '@/lib/constants';
 import { LEGEND_EMOJI, TIER_EMOJI, TIER_NAMES, type Tier } from '@/lib/tiers';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
@@ -34,9 +35,14 @@ export function HowRatingsWorkScreen() {
   const styles = useStyles();
   const { lines } = useBadges();
   const [catalog, setCatalog] = useState<Achievement[]>([]);
+  // Two-way challenges (0033) are live: until then, 0031's rules.
+  const [twoWay, setTwoWay] = useState(true);
   useEffect(() => {
     fetchCatalog()
       .then(setCatalog)
+      .catch(() => {});
+    challengesTwoWayLive()
+      .then(setTwoWay)
       .catch(() => {});
   }, []);
   const lineOf = (tier: Tier) => Math.round(lines.find((l) => l.tier === tier)?.minRating ?? 0);
@@ -151,12 +157,32 @@ export function HowRatingsWorkScreen() {
         </Section>
 
         <Section title="Weekly challenges">
-          <P>
-            Switch them on from Home or Settings and you get <B>3 opponents every week</B>, Monday to
-            Sunday, picked so you play people you rarely meet: the ones you've played least in the
-            last 3 months, not last week's, within about 300 rating points, and only active players
-            (at least {N} matches, and one in the last 30 days). Other challenge players come first.
-          </P>
+          {twoWay ? (
+            <>
+              <P>
+                Switch them on from Home or Settings and you get <B>up to 3 opponents a week</B>,
+                Monday to Sunday, from the <B>other players who joined</B> that week, so they're
+                around to play. Every challenge is two-way: it's both players' challenge. Opponents
+                are the ones closest to your rating, counting a player you've played a lot lately,
+                or last week's opponent, as further away. You need {N} matches to get opponents.
+              </P>
+              <P>
+                Few players joined? You get fewer opponents for now (with 3 players, 2 each), and
+                more as others join. An opponent you haven't played yet can change when players
+                join or leave, but <B>only when it suits you both better</B>: if your opponent would
+                get someone better and so would you. Otherwise you keep each other. Played
+                challenges, and ones whose match is waiting to be confirmed, never change.
+              </P>
+            </>
+          ) : (
+            <P>
+              Switch them on from Home or Settings and you get <B>3 opponents every week</B>, Monday
+              to Sunday, picked so you play people you rarely meet: the ones you've played least in
+              the last 3 months, not last week's, within about 300 rating points, and only active
+              players (at least {N} matches, and one in the last 30 days). Other challenge players
+              come first.
+            </P>
+          )}
           <P>
             You and your opponent pick <B>best of 3 or best of 5</B>. Record it from Home as usual:
             choose them, then "Best of 3" or "Best of 5". Each challenge is one match: once it's
@@ -168,8 +194,10 @@ export function HowRatingsWorkScreen() {
           <Bullet>3rd: double</Bullet>
           <P>
             A loss counts as usual, and a challenge you don't get to costs nothing. Join by
-            Wednesday to start the same week; after that you start next Monday. Switched off, this
-            week's challenges still count if you play them.
+            Wednesday to start the same week; after that you start next Monday.{' '}
+            {twoWay
+              ? "Switching off mid-week calls off the challenges you haven't played, and your opponents get new ones."
+              : "Switched off, this week's challenges still count if you play them."}
           </P>
         </Section>
 

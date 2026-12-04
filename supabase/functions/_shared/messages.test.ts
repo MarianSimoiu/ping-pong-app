@@ -3,6 +3,7 @@ import { assertEquals } from 'jsr:@std/assert@1';
 
 import {
   challengesAnnounced,
+  challengesChanged,
   challengesReminder,
   doublesConfirmed,
   doublesDeclined,
@@ -272,4 +273,17 @@ Deno.test('ready to play: a ping', () => {
     url: '/',
     tag: 'ping-p2',
   });
+});
+
+Deno.test('two-way challenges: your challenges changed', () => {
+  assertEquals(challengesChanged({ opponents: ['Ana', 'Ben'] }), {
+    title: '⚡ Your challenges changed',
+    body: 'Still to play this week: Ana and Ben.',
+    url: '/',
+    tag: 'challenges',
+  });
+  assertEquals(
+    challengesChanged({ opponents: [] }).body,
+    'Nobody left to play for now: you get new opponents when players join.',
+  );
 });

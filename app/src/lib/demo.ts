@@ -408,18 +408,21 @@ export function demoConfirm(
 type DChallenge = Omit<ChallengeOpponent, 'name' | 'avatarUrl' | 'rating'>;
 
 // You're in (since last week): Ana beaten (+25%), Fei and Dana still to play
-// (Fei's match is waiting for you to confirm); Gabi has you as a challenge.
+// (Fei's match is waiting for you to confirm). Two-way (0033): each is theirs
+// too.
 let challengeStart: string | null = addDays(thisWeek(), -7);
 let myChallenges: DChallenge[] = [
   { opponentId: 'p2', result: 'won', multiplier: 1.25, delta: 11, score: { mine: 2, theirs: 1 }, mutual: true },
   { opponentId: 'p7', result: null, multiplier: null, delta: null, score: null, mutual: true },
-  { opponentId: 'p5', result: null, multiplier: null, delta: null, score: null, mutual: false },
+  { opponentId: 'p5', result: null, multiplier: null, delta: null, score: null, mutual: true },
 ];
-let challengedBy: string[] = ['p8'];
+let challengedBy: string[] = [];
 
 export function demoChallengeState(): ChallengeState {
   return {
     week: thisWeek(),
+    twoWay: true,
+    canPlay: true,
     startsOn: challengeStart,
     mine: myChallenges.map((c) => {
       const p = byId(c.opponentId)!;
@@ -434,20 +437,25 @@ export function demoChallengeState(): ChallengeState {
 export function demoSetChallenges(on: boolean, startThisWeek: boolean): string | null {
   if (!on) {
     challengeStart = null;
+    // Two-way (0033): the ones not played yet are called off, unless their
+    // challenge match is waiting to be confirmed.
+    const waiting = new Set([
+      ...pending.filter((m) => m.challenge).map((m) => m.submitterId),
+      ...submittedPending.filter((m) => m.challenge).map((m) => m.opponentId),
+    ]);
+    myChallenges = myChallenges.filter((c) => c.result !== null || waiting.has(c.opponentId));
     return null;
   }
   const week = thisWeek();
   const start = startThisWeek && canStartThisWeek() ? week : addDays(week, 7);
   challengeStart = challengeStart && challengeStart < start ? challengeStart : start;
-  if (challengeStart <= week && myChallenges.length === 0) {
-    myChallenges = ['p4', 'p6', 'p3'].map((opponentId) => ({
-      opponentId,
-      result: null,
-      multiplier: null,
-      delta: null,
-      score: null,
-      mutual: false,
-    }));
+  if (challengeStart <= week && myChallenges.length < 3) {
+    const taken = new Set(myChallenges.map((c) => c.opponentId));
+    const more = ['p4', 'p6', 'p3'].filter((id) => !taken.has(id)).slice(0, 3 - myChallenges.length);
+    myChallenges = [
+      ...myChallenges,
+      ...more.map((opponentId) => ({ opponentId, result: null, multiplier: null, delta: null, score: null, mutual: true })),
+    ];
   }
   return challengeStart;
 }

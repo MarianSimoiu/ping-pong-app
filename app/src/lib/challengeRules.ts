@@ -47,9 +47,18 @@ export type ChallengeState = {
   week: string; // this week's Monday
   startsOn: string | null; // switched on, from this Monday; null: off
   mine: ChallengeOpponent[]; // your challenges this week
-  // Players whose challenge you are this week (and not yours), still to play.
+  // Players whose challenge you are this week (and not yours), still to play
+  // (only before 0033: challenges are two-way since).
   pickedBy: { playerId: string; name: string; avatarUrl: string | null }[];
+  // Two-way challenges (0033) are live: opponents only from players who
+  // joined, and they can change until played.
+  twoWay: boolean;
+  // You have the 3 matches it takes to get opponents.
+  canPlay: boolean;
 };
+
+// Your challenges still to play this week.
+export const openChallenges = (s: ChallengeState): number => s.mine.filter((c) => c.result === null).length;
 
 export const isOn = (s: ChallengeState): boolean => s.startsOn !== null;
 export const challengeWins = (s: ChallengeState): number => s.mine.filter((c) => c.result === 'won').length;
