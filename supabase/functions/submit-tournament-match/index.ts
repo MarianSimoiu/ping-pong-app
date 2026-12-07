@@ -21,11 +21,13 @@ import { tournamentResultByOrganizer, tournamentResultToConfirm } from '../_shar
 import { afterResponse, notifyEach, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
-import { announceSchedules } from '../_shared/schedule.ts';
+import { announceSchedules, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
 import { awardSeasonPoints } from '../_shared/season.ts';
 import { computeRatingUpdate, roundRating, type RatingRow } from '../_shared/engine.ts';
 
-type Body = { tournamentMatchId?: string; games?: RawGame[] };
+// `pace`: when the player recording it would like to play their next match
+// (migration 0034), { at } or { at: null } as soon as possible.
+type Body = { tournamentMatchId?: string; games?: RawGame[]; pace?: unknown };
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -115,6 +117,18 @@ Deno.serve(async (req) => {
     };
 
     if (isPlayer) {
+      // When they'd like to play their next match: kept for when it's ready.
+      const pace = parsePace(body.pace);
+      if (pace === 'bad') return jsonResponse({ error: 'Pick a day and a time' }, 400);
+      const paceError = await chooseNextMatchPace(admin, {
+        tournamentId: tournament.id,
+        playerId: caller.id,
+        round: node.round,
+        totalRounds,
+        pace,
+      });
+      if (paceError) return jsonResponse({ error: paceError }, 400);
+
       // One of the players: it waits for the other to confirm it.
       const { data: matchId, error: recErr } = await admin.rpc('record_tournament_result', {
         payload: {

@@ -142,7 +142,34 @@ casual play (`context = 'tournament'`). A tournament goes through:
    such. The rating orchestration lives in `_shared/engine.ts`, shared by
    `confirm-match` and `submit-tournament-match`.
 
-**When matches are played** (`0018_match_schedule.sql`). At the draw,
+**Who sets the pace** (`0034_player_pace.sql`). The players, not round
+dates: for each match a player chooses when they'd like to play it, as soon
+as possible or a day and time (11:00–18:00, weekdays, up to a week ahead:
+`check_pace_time`), kept in `tournament_paces` (per player and round; round 0
+is their first match, chosen when registering) until that match gets a time.
+They choose when they register (`tournament-registration` with `pace`), when
+they record or confirm a result that takes them to another match
+(`submit-tournament-match` / `confirm-match` with `pace`, kept for the next
+round by `chooseNextMatchPace`: the winner, and a semifinal's loser for third
+place), and on the tournament page until the match has a time
+(`match-schedule` `pace` → `set_tournament_pace`). No choice means as soon as
+possible. Once both players of a match are known, `schedule_tournament_matches`
+gives it the first free time when both want as soon as possible (from the
+weekday after the draw, then from a quarter of an hour on), their time when
+both asked for the same, and otherwise asks the later wish of the other
+player (`proposed_at` / `proposed_by` on a match with no time,
+`proposal_announced` until `announceSchedules` has told them:
+"… would like to play your …"). On a match with no time the other player
+accepts or suggests another time; there's no declining, and the one who asked
+taking it back means as soon as possible (`answer_match_time`). Asking to
+move a match with a time now goes up to a week ahead, weekdays
+(`check_match_time`). Rounds no longer get dates: `set_round_dates` refuses.
+The app asks with `PaceSheet` (`components/MatchSheets.tsx`) on the
+tournament page, the record screen and Home's results to confirm, and hides
+it until the server has `tournament_paces` (`paceLive`).
+
+**When matches are played** (`0018_match_schedule.sql`; since 0034 the
+players choose, above). At the draw,
 `tournament_rounds` gives each round a day (one per weekday from the next
 one). Triggers on `tournaments` and `tournament_matches` give every match
 whose two players are known the first free time (`schedule_tournament_matches`):

@@ -33,12 +33,14 @@ import {
 import { afterResponse, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
-import { announceSchedules } from '../_shared/schedule.ts';
+import { announceSchedules, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
 import { awardSeasonPoints } from '../_shared/season.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type Body = { matchId?: string; action?: 'confirm' | 'decline' };
+// `pace` with a tournament result: when the caller would like to play their
+// next match (migration 0034), { at } or { at: null } as soon as possible.
+type Body = { matchId?: string; action?: 'confirm' | 'decline'; pace?: unknown };
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -59,6 +61,8 @@ Deno.serve(async (req) => {
     const body = (await req.json()) as Body;
     const { matchId, action = 'confirm' } = body;
     if (!matchId) return jsonResponse({ error: 'matchId is required' }, 400);
+    const pace = parsePace(body.pace);
+    if (pace === 'bad') return jsonResponse({ error: 'Pick a day and a time' }, 400);
 
     const admin = createClient(supabaseUrl, serviceKey);
 
@@ -175,6 +179,19 @@ Deno.serve(async (req) => {
 
     const aWon = match.winner_id === match.player_a;
     const update = computeRatingUpdate({ aRow, bRow, aWon, factor, now: new Date(), boost });
+
+    // When the caller would like to play their next match: kept before the
+    // bracket moves on, so it's there when that match gets its time.
+    if (tournament && action === 'confirm') {
+      const paceError = await chooseNextMatchPace(admin, {
+        tournamentId: tournament.id,
+        playerId: caller.id,
+        round: match.round ?? 1,
+        totalRounds: Math.log2(tournament.size),
+        pace,
+      });
+      if (paceError) return jsonResponse({ error: paceError }, 400);
+    }
 
     // A tournament result also completes the bracket match and moves the winner on.
     const { error: confirmErr } = await admin.rpc(tournament ? 'confirm_tournament_result' : 'confirm_match', {

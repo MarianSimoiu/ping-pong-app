@@ -125,6 +125,26 @@ export function roundDaysShown(
   return round ? { startsOn: round.startsOn, endsOn: round.endsOn } : null;
 }
 
+// Whether the players' choices of when to play (0034) are deployed (the app
+// can go live first).
+export async function tournamentPaceLive(): Promise<boolean> {
+  if (DEMO) return true;
+  const { error } = await supabase.from('tournament_paces').select('round').limit(1);
+  return !error;
+}
+
+// When a player would like to play a match (migration 0034): at a time, or as
+// soon as possible (null).
+export type Pace = { at: string | null };
+// What a player chose for their match in `round` (0: their first match, chosen
+// when joining), until that match gets a time or a time is asked for.
+export type TournamentPace = { playerId: string; round: number; at: string | null };
+
+// Whether a player still has a match after one in `round`: the winner, until
+// the final; a semifinal's loser plays for third place.
+export const hasNextMatch = (won: boolean, round: number, totalRounds: number): boolean =>
+  won ? round < totalRounds : totalRounds >= 2 && round === totalRounds - 1;
+
 export type TournamentDetail = {
   tournament: TournamentSummary;
   // Registration: by pot, best rating first. Drawn: by seed.
@@ -135,6 +155,10 @@ export type TournamentDetail = {
   rounds: TournamentRound[]; // once drawn
   // Every match waiting on the table, in any tournament: the times taken.
   table: TableTime[];
+  // The players' choices of when to play (0034), and whether the server has
+  // them yet (until it does, matches get their times as before).
+  paces: TournamentPace[];
+  paceLive: boolean;
 };
 
 // A tournament waiting for the draw although its kickoff time has come.
@@ -243,7 +267,7 @@ const mapNode = (n: any, played?: PlayedMatch, pending?: PlayedMatch): Tournamen
 
 export async function fetchTournamentDetail(id: string): Promise<TournamentDetail> {
   if (DEMO) return demo.demoTournamentDetail(id);
-  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes] = await Promise.all([
+  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes, paceRes] = await Promise.all([
     supabase.from('tournaments').select(SUMMARY_COLUMNS).eq('id', id).single(),
     supabase
       .from('tournament_participants')
@@ -283,6 +307,7 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
       .select('id, player_a, created_by, games:match_games(game_no, score_a, score_b)')
       .eq('tournament_id', id)
       .in('status', ['confirmed', 'pending']),
+    supabase.from('tournament_paces').select('player_id, round, wants_at').eq('tournament_id', id),
   ]);
   if (tRes.error) throw tRes.error;
   if (pRes.error) throw pRes.error;
@@ -349,6 +374,10 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
     totalRounds: tournament.size ? Math.log2(tournament.size) : 0,
     rounds,
     table,
+    paces: paceRes.error
+      ? []
+      : (paceRes.data ?? []).map((p: any) => ({ playerId: p.player_id, round: p.round, at: p.wants_at ?? null })),
+    paceLive: !paceRes.error,
   };
 }
 
@@ -369,9 +398,17 @@ export async function createTournament(input: {
   return invoke<{ tournamentId: string }>('create-tournament', input);
 }
 
-export async function registerForTournament(tournamentId: string): Promise<void> {
-  if (DEMO) return demo.demoRegister(tournamentId, true);
-  await invoke('tournament-registration', { tournamentId, action: 'register' });
+// With `pace`: when they'd like to play their first match (0034).
+export async function registerForTournament(tournamentId: string, pace?: Pace): Promise<void> {
+  if (DEMO) return demo.demoRegister(tournamentId, true, pace);
+  await invoke('tournament-registration', { tournamentId, action: 'register', ...(pace ? { pace } : {}) });
+}
+
+// When the player would like to play their match in `round` (null: their
+// first, before the draw), until it has a time or one is asked for (0034).
+export async function setTournamentPace(tournamentId: string, round: number | null, at: string | null): Promise<void> {
+  if (DEMO) return demo.demoSetPace(tournamentId, round, at);
+  await invoke('match-schedule', { action: 'pace', tournamentId, round, at });
 }
 
 export async function withdrawFromTournament(tournamentId: string): Promise<void> {
@@ -409,9 +446,12 @@ export async function requestKickoff(): Promise<void> {
 // who that is); the organizer's counts straight away ('confirmed').
 export type RecordedResult = { status: 'pending' | 'confirmed'; winnerId: string; waitingFor?: string | null };
 
+// With `pace`: when the player recording it would like to play their next
+// match (0034).
 export async function recordTournamentMatch(input: {
   tournamentMatchId: string;
   games: RawGameInput[];
+  pace?: Pace;
 }): Promise<RecordedResult> {
   if (DEMO) return demo.demoRecordTournamentMatch(input);
   return invoke<RecordedResult>('submit-tournament-match', input);
@@ -426,7 +466,9 @@ export async function proposeMatchTime(tournamentMatchId: string, at: string): P
 }
 
 // The other player accepts or declines the time asked for; the one who asked
-// can take it back (withdraw).
+// can take it back (withdraw). A match with no time yet (0034) can't be
+// declined, only answered with another time; taking it back there means as
+// soon as possible.
 export async function answerMatchTime(
   tournamentMatchId: string,
   action: 'accept' | 'decline' | 'withdraw',
@@ -439,18 +481,6 @@ export async function answerMatchTime(
 export async function moveTournamentMatch(tournamentMatchId: string, at: string): Promise<void> {
   if (DEMO) return demo.demoMoveMatch(tournamentMatchId, at);
   await invoke('match-schedule', { action: 'move', tournamentMatchId, at });
-}
-
-// Admins only: the days a round is played. Its matches outside them get new
-// times in them; returns how many.
-export async function setRoundDates(input: {
-  tournamentId: string;
-  round: number;
-  startsOn: string;
-  endsOn: string;
-}): Promise<{ moved: number }> {
-  if (DEMO) return demo.demoSetRoundDates(input);
-  return invoke<{ moved: number }>('match-schedule', { action: 'dates', ...input });
 }
 
 // Admins only: `winnerId` goes through without the match being played (no

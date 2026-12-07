@@ -23,12 +23,14 @@ import {
   formatDay,
   isWeekend,
   nextWeekday,
+  PACE_DAYS,
   slotMinutes,
   type TableTime,
 } from '@/lib/schedule';
 import type {
   GameScore,
   TournamentDetail,
+  TournamentPace,
   TournamentListItem,
   TournamentNode,
   TournamentParticipant,
@@ -168,7 +170,8 @@ type TStore = {
   // Once drawn: everyone with their seed and frozen pot.
   participants: TournamentParticipant[];
   nodes: TournamentNode[];
-  rounds: TournamentRound[]; // the days each round is played, once drawn
+  rounds: TournamentRound[]; // the days each round is played, once drawn (before 0034)
+  paces?: TournamentPace[]; // when players would like to play (0034)
 };
 const tournaments: TStore[] = [finishedTournament(), sampleTournament(), openTournament(), lunchLeague()];
 
@@ -354,10 +357,12 @@ export const demoSubmittedPending = (): SubmittedPendingMatch[] => [
 export function demoConfirm(
   matchId: string,
   action: 'confirm' | 'decline',
+  pace?: { at: string | null },
 ): { status: string; you?: { delta: number; rating: number; rd: number; boost?: number | null } } {
   const result = waitingResult(matchId);
   if (result) {
     const { t, node } = result;
+    if (action === 'confirm') keepNextPace(t, node, pace);
     const games = node.pending!.games;
     node.pending = null;
     if (action !== 'confirm') return { status: 'rejected' };
@@ -828,6 +833,8 @@ export function demoTournamentDetail(id: string): TournamentDetail {
     totalRounds: t.summary.size ? Math.log2(t.summary.size) : 0,
     rounds: t.rounds.map((r) => ({ ...r })),
     table: demoTable(),
+    paces: (t.paces ?? []).map((p) => ({ ...p })),
+    paceLive: true,
   };
 }
 
@@ -854,15 +861,90 @@ export function demoCreateTournament(input: { name: string; bestOf: number; kick
   return { tournamentId: id };
 }
 
-export function demoRegister(id: string, join: boolean): void {
+export function demoRegister(id: string, join: boolean, pace?: { at: string | null }): void {
   const t = find(id);
   const closed = closedReason(t);
   if (closed) throw new Error(closed);
   if (!join) {
     t.registrations = t.registrations.filter((r) => r.playerId !== DEMO_ME);
+    t.paces = (t.paces ?? []).filter((p) => p.playerId !== DEMO_ME);
     return;
   }
+  if (pace?.at) checkPaceTime(t, pace.at);
   if (!t.registrations.some((r) => r.playerId === DEMO_ME)) t.registrations.push({ playerId: DEMO_ME, at: Date.now() });
+  if (pace) keepPace(t, DEMO_ME, 0, pace.at);
+}
+
+// --- When players would like to play (0034) -----------------------------------
+
+// Mirrors check_pace_time: a weekday, 11:00 to 18:00, from the first day of
+// play (the weekday after kickoff, or today) up to a week after it.
+function checkPaceTime(t: TStore, at: string): void {
+  const ms = new Date(at).getTime();
+  const len = slotMinutes(t.summary.bestOf) * 60_000;
+  const first =
+    t.summary.status === 'registration' && t.summary.kickoffAt
+      ? nextWeekday(clubDay(t.summary.kickoffAt))
+      : clubDay(Date.now());
+  const day = clubDay(ms);
+  if (!(ms >= Date.now() + 15 * 60_000)) throw new Error('Pick a time in the future');
+  if (day < first) throw new Error(`The first matches are on ${formatDay(first)}`);
+  if (day > addDays(first, PACE_DAYS)) throw new Error(`Pick a day up to ${formatDay(addDays(first, PACE_DAYS))} at the latest`);
+  if (isWeekend(day)) throw new Error('Matches are played on weekdays');
+  if (clubClock(ms) < CLUB_OPENS || clubClock(ms + len) > CLUB_CLOSES || clubDay(ms + len) !== day) {
+    throw new Error(`Matches are played between ${CLUB_OPENS} and ${CLUB_CLOSES}`);
+  }
+}
+
+function keepPace(t: TStore, playerId: string, round: number, at: string | null): void {
+  t.paces = [...(t.paces ?? []).filter((p) => !(p.playerId === playerId && p.round === round)), { playerId, round, at }];
+}
+
+const hasPlayed = (t: TStore, playerId: string) =>
+  t.nodes.some((n) => n.status === 'completed' && n.playerA && n.playerB && (n.playerA === playerId || n.playerB === playerId));
+
+// Mirrors wanted_time: their choice for that round's match, or (for their
+// first match) the one from when they joined; null: as soon as possible.
+function wantedTime(t: TStore, playerId: string, round: number): number | null {
+  const paces = t.paces ?? [];
+  const own = paces.find((p) => p.playerId === playerId && p.round === round);
+  const first = !own && !hasPlayed(t, playerId) ? paces.find((p) => p.playerId === playerId && p.round === 0) : undefined;
+  const at = (own ?? first)?.at;
+  return at ? new Date(at).getTime() : null;
+}
+
+function usePace(t: TStore, playerId: string, round: number): void {
+  const first = !hasPlayed(t, playerId);
+  t.paces = (t.paces ?? []).filter((p) => !(p.playerId === playerId && (p.round === round || (first && p.round === 0))));
+}
+
+// Mirrors set_tournament_pace.
+export function demoSetPace(id: string, round: number | null, at: string | null): void {
+  const t = find(id);
+  const playerIn =
+    t.summary.status === 'registration'
+      ? t.registrations.some((r) => r.playerId === DEMO_ME)
+      : t.participants.some((p) => p.playerId === DEMO_ME);
+  if (!playerIn) throw new Error('Join the tournament first');
+  if (t.summary.status === 'registration') {
+    if (round !== null) throw new Error("Until the draw, it's for your first match");
+  } else if (t.summary.status === 'active') {
+    if (round === null || !t.nodes.some((n) => n.round === round)) throw new Error('Which match?');
+    const m = t.nodes.find((n) => n.round === round && n.status !== 'completed' && isMine(n));
+    if (m && (m.scheduledAt || m.proposedAt)) throw new Error('Your match already has a time: ask to move it instead');
+  } else {
+    throw new Error("This tournament isn't open");
+  }
+  if (at) checkPaceTime(t, at);
+  keepPace(t, DEMO_ME, round ?? 0, at);
+  scheduleMatches(t);
+}
+
+// The next match's choice, sent with a result (chooseNextMatchPace).
+function keepNextPace(t: TStore, node: TournamentNode, pace: { at: string | null } | undefined): void {
+  if (!pace || !t.summary.size || node.round >= Math.log2(t.summary.size)) return;
+  if (pace.at) checkPaceTime(t, pace.at);
+  keepPace(t, DEMO_ME, node.round + 1, pace.at);
 }
 
 function shuffled<T>(items: T[]): T[] {
@@ -924,6 +1006,7 @@ const aWonGames = (games: GameScore[]) =>
 export function demoRecordTournamentMatch(input: {
   tournamentMatchId: string;
   games: Array<{ score_a: number; score_b: number }>;
+  pace?: { at: string | null };
 }): { status: 'pending' | 'confirmed'; winnerId: string; waitingFor?: string | null } {
   const { t, node } = nodeOf(input.tournamentMatchId);
   if (node.status !== 'ready' || !node.playerA || !node.playerB) throw new Error('This match is not ready to be played yet');
@@ -931,6 +1014,7 @@ export function demoRecordTournamentMatch(input: {
   const winner = aWonGames(games) ? node.playerA : node.playerB;
   if (node.playerA === DEMO_ME || node.playerB === DEMO_ME) {
     if (node.pending) throw new Error('A result for this match is already waiting to be confirmed');
+    keepNextPace(t, node, input.pace);
     node.pending = { matchId: `tr-${Date.now()}`, by: DEMO_ME, games };
     Object.assign(node, { proposedAt: null, proposedBy: null });
     const other = node.playerA === DEMO_ME ? node.playerB : node.playerA;
@@ -969,7 +1053,13 @@ function waitingResults(recordedByYou: boolean) {
           opponentGames: games.length - myGames,
           games,
           submittedAt: n.scheduledAt ?? new Date().toISOString(),
-          tournament: { id: t.summary.id, name: t.summary.name },
+          tournament: {
+            id: t.summary.id,
+            name: t.summary.name,
+            round: n.round,
+            totalRounds: t.summary.size ? Math.log2(t.summary.size) : undefined,
+            bestOf: t.summary.bestOf,
+          },
         };
       }),
   );
@@ -1034,46 +1124,51 @@ function demoTable(): TableTime[] {
 const clash = (matchId: string, at: number, len: number) =>
   demoTable().find((x) => x.matchId !== matchId && x.start < at + len && at < x.end);
 
-function ensureRounds(t: TStore): void {
-  if (!t.summary.size) return;
-  let day = t.rounds.reduce((last, r) => (r.endsOn > last ? r.endsOn : last), '');
-  if (!day) day = clubDay(Date.now());
-  for (let r = 1; r <= Math.log2(t.summary.size); r++) {
-    if (t.rounds.some((x) => x.round === r)) continue;
-    day = nextWeekday(day);
-    t.rounds.push({ round: r, startsOn: day, endsOn: day, fixed: false });
+// Mirrors first_free_time: a weekday, 11:00 to 18:00, 5-minute steps.
+function firstFreeTime(matchId: string, len: number, from: number): number | null {
+  let day = clubDay(from);
+  for (let tries = 0; tries < 400; tries++, day = addDays(day, 1)) {
+    if (isWeekend(day)) continue;
+    const closes = clubMoment(day, CLUB_CLOSES).getTime();
+    for (let at = clubMoment(day, CLUB_OPENS).getTime(); at + len <= closes; at += 5 * 60_000) {
+      if (at >= from && !clash(matchId, at, len)) return at;
+    }
   }
-  t.rounds.sort((a, b) => a.round - b.round);
+  return null;
 }
 
+// Mirrors schedule_tournament_matches (0034): a match whose two players are
+// known gets the first free time when both want to play as soon as possible
+// (from the weekday after the draw, then from a quarter of an hour on), their
+// time when both want the same, else the later wish is asked of the other.
 function scheduleMatches(t: TStore): void {
   if (t.summary.status !== 'active' || !t.summary.size) return;
-  ensureRounds(t);
   const len = slotMinutes(t.summary.bestOf) * 60_000;
   const now = Date.now();
-  const today = clubDay(now);
   const rounds = Math.log2(t.summary.size);
   // In order, the third-place match ahead of the final (0030).
   const waiting = t.nodes
-    .filter((n) => n.status === 'ready' && !n.scheduledAt && n.playerA && n.playerB)
+    .filter((n) => n.status === 'ready' && !n.scheduledAt && !n.proposedAt && n.playerA && n.playerB)
     .sort((a, b) => a.round - b.round || Number(isThird(b, rounds)) - Number(isThird(a, rounds)) || a.slot - b.slot);
-  // Play has started (a match played or given as a walkover; a bye isn't one):
-  // the next matches get the first free time from now (0029).
+  // Play has started (a match played or given as a walkover; a bye isn't one).
   const started = t.nodes.some((n) => n.status === 'completed' && n.playerA && n.playerB);
+  const soonest = started ? now + 15 * 60_000 : clubMoment(nextWeekday(clubDay(now)), CLUB_OPENS).getTime();
   for (const n of waiting) {
-    const r = t.rounds.find((x) => x.round === n.round)!;
-    const asap = started && !r.fixed;
-    let day = asap || r.startsOn <= today ? today : r.startsOn;
-    for (let tries = 0; tries < 400 && !n.scheduledAt; tries++, day = addDays(day, 1)) {
-      if ((asap || day > r.endsOn) && isWeekend(day)) continue;
-      const closes = clubMoment(day, CLUB_CLOSES).getTime();
-      for (let at = clubMoment(day, CLUB_OPENS).getTime(); at + len <= closes; at += 5 * 60_000) {
-        if (at >= now + 15 * 60_000 && !clash(n.id, at, len)) {
-          Object.assign(n, { scheduledAt: new Date(at).toISOString(), plannedOn: day, proposedAt: null, proposedBy: null });
-          break;
-        }
-      }
+    let wa = wantedTime(t, n.playerA!, n.round);
+    let wb = wantedTime(t, n.playerB!, n.round);
+    if (wa !== null && wa < soonest) wa = null;
+    if (wb !== null && wb < soonest) wb = null;
+    const wish = wa === null ? wb : wb === null ? wa : Math.max(wa, wb);
+    const at = firstFreeTime(n.id, len, wish ?? soonest);
+    if (at === null) continue;
+    if (wish === null || wa === wb) {
+      Object.assign(n, { scheduledAt: new Date(at).toISOString(), plannedOn: clubDay(at), proposedAt: null, proposedBy: null });
+    } else {
+      const asker = wb === null || (wa !== null && wa >= wb) ? n.playerA : n.playerB;
+      Object.assign(n, { proposedAt: new Date(at).toISOString(), proposedBy: asker });
     }
+    usePace(t, n.playerA!, n.round);
+    usePace(t, n.playerB!, n.round);
   }
 }
 
@@ -1087,8 +1182,10 @@ function checkTime(t: TStore, node: TournamentNode, at: string, byAdmin: boolean
     if (clubClock(ms) < CLUB_OPENS || clubClock(ms + len) > CLUB_CLOSES || clubDay(ms + len) !== day) {
       throw new Error(`Matches are played between ${CLUB_OPENS} and ${CLUB_CLOSES}`);
     }
-    const latest = addDays(node.plannedOn ?? clubDay(Date.now()), 1);
-    if (day > latest) throw new Error(`It can be moved to ${formatDay(latest)} at the latest`);
+    if (isWeekend(day)) throw new Error('Matches are played on weekdays');
+    // Up to a week ahead (0034).
+    const latest = addDays(clubDay(Date.now()), PACE_DAYS);
+    if (day > latest) throw new Error(`Pick a day up to ${formatDay(latest)} at the latest`);
   }
   const other = clash(node.id, ms, len);
   if (other) {
@@ -1121,11 +1218,15 @@ export function demoAnswerMatchTime(id: string, action: 'accept' | 'decline' | '
     throw new Error('Only the player who proposed it can take it back');
   }
   if (action !== 'withdraw' && node.proposedBy === DEMO_ME) throw new Error('The other player has to answer it');
+  // A match with no time yet (0034): no declining, only another time.
+  if (action === 'decline' && !node.scheduledAt) throw new Error('It has no time yet: suggest another one instead');
   if (action === 'accept') {
     checkTime(t, node, node.proposedAt, false);
-    node.scheduledAt = node.proposedAt;
+    Object.assign(node, { scheduledAt: node.proposedAt, plannedOn: clubDay(node.proposedAt) });
   }
   Object.assign(node, { proposedAt: null, proposedBy: null });
+  // Taking back an ask on a match with no time: as soon as possible.
+  if (!node.scheduledAt) scheduleMatches(t);
 }
 
 export function demoMoveMatch(id: string, at: string): void {
@@ -1135,34 +1236,6 @@ export function demoMoveMatch(id: string, at: string): void {
   }
   checkTime(t, node, at, true);
   Object.assign(node, { scheduledAt: new Date(at).toISOString(), plannedOn: clubDay(at), proposedAt: null, proposedBy: null });
-}
-
-export function demoSetRoundDates(input: {
-  tournamentId: string;
-  round: number;
-  startsOn: string;
-  endsOn: string;
-}): { moved: number } {
-  const t = find(input.tournamentId);
-  if (t.summary.status !== 'active') throw new Error('Only a tournament in progress has round dates');
-  if (input.endsOn < input.startsOn) throw new Error("The last day can't be before the first");
-  const today = clubDay(Date.now());
-  if (input.endsOn < today) throw new Error("The round can't end in the past");
-  ensureRounds(t);
-  const r = t.rounds.find((x) => x.round === input.round);
-  if (!r) throw new Error(`No round ${input.round} in this tournament`);
-  Object.assign(r, { startsOn: input.startsOn, endsOn: input.endsOn, fixed: true });
-  const from = input.startsOn > today ? input.startsOn : today;
-  let moved = 0;
-  for (const n of t.nodes) {
-    if (n.round !== input.round || n.status !== 'ready' || !n.scheduledAt) continue;
-    const day = clubDay(n.scheduledAt);
-    if (day >= from && day <= input.endsOn) continue;
-    Object.assign(n, { scheduledAt: null, plannedOn: null, proposedAt: null, proposedBy: null });
-    moved++;
-  }
-  scheduleMatches(t);
-  return { moved };
 }
 
 export function demoGiveWalkover(id: string, winnerId: string): void {
@@ -1424,11 +1497,15 @@ function lunchLeague(): TStore {
 }
 
 // Open for registration, kickoff in two days at 18:00: seven players in, so
-// two pots, until an eighth (you) makes it four.
+// two pots, until an eighth (you) makes it four. Each asked for a time for
+// their first match on the first day of play (0034): after the draw, your
+// opponent's is asked of you, unless you asked for a later one.
 function openTournament(): TStore {
   const kickoff = new Date(Date.now() + 2 * 864e5);
   kickoff.setHours(18, 0, 0, 0);
   const others = ['p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
+  const firstDay = nextWeekday(clubDay(kickoff));
+  const wishes = ['12:00', '12:40', '13:20', '14:00', '14:40', '15:20', '16:00'];
   return {
     summary: {
       id: 'demo-t2',
@@ -1446,5 +1523,6 @@ function openTournament(): TStore {
     participants: [],
     nodes: [],
     rounds: [],
+    paces: others.map((playerId, i) => ({ playerId, round: 0, at: clubMoment(firstDay, wishes[i]).toISOString() })),
   };
 }

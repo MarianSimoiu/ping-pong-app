@@ -3,7 +3,7 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
 import type { PushMessage } from './messages.ts';
-import { announceOverdue, announceSchedules, parseScheduleRequest } from './schedule.ts';
+import { announceOverdue, announceSchedules, parsePace, parseScheduleRequest } from './schedule.ts';
 
 type Row = Record<string, unknown>;
 type Note = { playerId: string; message: PushMessage };
@@ -76,6 +76,52 @@ Deno.test('the app\'s requests: what each action needs', () => {
     error: 'Pick the first and last day',
   });
   assertEquals(parseScheduleRequest({ action: 'nap', tournamentMatchId: 'm1' }).ok, false);
+});
+
+Deno.test('choosing when to play (0034): a time, or as soon as possible', () => {
+  assertEquals(parseScheduleRequest({ action: 'pace', tournamentId: 't1', round: 2, at: '2026-12-15T13:00:00+02:00' }), {
+    ok: true,
+    value: { action: 'pace', tournamentId: 't1', round: 2, at: '2026-12-15T11:00:00.000Z' },
+  });
+  assertEquals(parseScheduleRequest({ action: 'pace', tournamentId: 't1', round: null, at: null }), {
+    ok: true,
+    value: { action: 'pace', tournamentId: 't1', round: null, at: null },
+  });
+  assertEquals(parseScheduleRequest({ action: 'pace', tournamentId: 't1' }), {
+    ok: true,
+    value: { action: 'pace', tournamentId: 't1', round: null, at: null },
+  });
+  assertEquals(parseScheduleRequest({ action: 'pace', tournamentId: 't1', round: 0, at: null }), { ok: false, error: 'Which match?' });
+  assertEquals(parseScheduleRequest({ action: 'pace', tournamentId: 't1', round: 1, at: 'later' }), { ok: false, error: 'Pick a day and a time' });
+  assertEquals(parseScheduleRequest({ action: 'pace', round: 1 }), { ok: false, error: 'tournamentId is required' });
+
+  assertEquals(parsePace(undefined), null);
+  assertEquals(parsePace({}), { at: null });
+  assertEquals(parsePace({ at: null }), { at: null });
+  assertEquals(parsePace({ at: '2026-12-15T13:00:00+02:00' }), { at: '2026-12-15T11:00:00.000Z' });
+  assertEquals(parsePace({ at: 'tomorrow' }), 'bad');
+  assertEquals(parsePace('soon'), 'bad');
+});
+
+Deno.test('a time asked for from the players\' wishes: told to the player asked, once', async () => {
+  const tables = {
+    tournaments: [{ id: 't1', name: 'Last Serve of 2026', size: 8 }],
+    players,
+    tournament_matches: [
+      match('m1', 1, 'ana', 'ben', null, true, { proposed_at: '2026-12-15T11:00:00Z', proposed_by: 'ben', proposal_announced: false }),
+      match('m2', 1, 'cris', 'dan', null, true, { proposed_at: '2026-12-16T12:00:00Z', proposed_by: 'cris', proposal_announced: true }),
+    ],
+  };
+  const db = fakeDb(tables);
+  const sent: Note[] = [];
+  const send = (_: SupabaseClient, notes: Note[]) => (sent.push(...notes), Promise.resolve());
+  await announceSchedules(db, 't1', {}, send);
+  assertEquals(sent.map((n) => [n.playerId, n.message.title, n.message.body]), [
+    ['ana', 'Ben would like to play your quarterfinal', 'On Tue 15 Dec, 13:00. Open Last Serve of 2026 to accept or suggest another time.'],
+  ]);
+  assertEquals((tables.tournament_matches[0] as Row).proposal_announced, true);
+  await announceSchedules(db, 't1', {}, send);
+  assertEquals(sent.length, 1, 'once');
 });
 
 Deno.test('new match times are told to both players, once', async () => {

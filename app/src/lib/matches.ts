@@ -35,10 +35,17 @@ export async function submitMatch(input: {
 }
 
 // A tournament result's tournament, by the matches' own link to it.
-const TOURNAMENT = 'context, tournament:tournaments!matches_tournament_fk(id, name)';
-const tournamentOf = (m: any): { id: string; name: string } | null => {
+const TOURNAMENT = 'context, round, tournament:tournaments!matches_tournament_fk(id, name, size, best_of)';
+const tournamentOf = (m: any): PendingMatch['tournament'] => {
   const t = Array.isArray(m.tournament) ? m.tournament[0] : m.tournament;
-  return m.context === 'tournament' && t ? { id: t.id, name: t.name } : null;
+  if (m.context !== 'tournament' || !t) return null;
+  return {
+    id: t.id,
+    name: t.name,
+    round: m.round ?? undefined,
+    totalRounds: t.size ? Math.log2(t.size) : undefined,
+    bestOf: t.best_of ?? undefined,
+  };
 };
 // A challenge match's format (0031).
 const challengeOf = (m: any): { bestOf: number } | null => (m.challenge ? { bestOf: m.best_of } : null);
@@ -151,13 +158,16 @@ export type ConfirmMatchResult = {
   you?: { delta: number; rating: number; rd: number; boost?: number | null };
 };
 
+// With `pace`, for a tournament result: when the player would like to play
+// their next match (migration 0034).
 export async function confirmMatch(
   matchId: string,
   action: 'confirm' | 'decline',
+  pace?: { at: string | null },
 ): Promise<ConfirmMatchResult> {
-  if (DEMO) return demo.demoConfirm(matchId, action);
+  if (DEMO) return demo.demoConfirm(matchId, action, pace);
   const { data, error } = await supabase.functions.invoke<ConfirmMatchResult>('confirm-match', {
-    body: { matchId, action },
+    body: { matchId, action, ...(pace ? { pace } : {}) },
   });
   if (error) throw new Error(await functionErrorMessage(error));
   if (!data) throw new Error('No response from confirm-match');

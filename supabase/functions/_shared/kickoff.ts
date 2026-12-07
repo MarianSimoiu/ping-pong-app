@@ -9,6 +9,7 @@ import type { BracketNode } from './bracket.ts';
 import { firstMatch, makeDraw, MIN_PLAYERS, type Rng } from './draw.ts';
 import { type PushMessage, tournamentDrawn } from './messages.ts';
 import { notifyEach } from './notify.ts';
+import { announceSchedules } from './schedule.ts';
 
 export type KickoffOutcome = { started: true } | { started: false; reason: string };
 
@@ -144,6 +145,8 @@ export async function announceDraw(
       .update({ schedule_announced: true })
       .eq('tournament_id', tournamentId)
       .eq('status', 'ready');
+    // A first match with a time asked for (0034): the player asked is told.
+    await announceSchedules(admin, tournamentId, {}, send);
   } catch (e) {
     console.warn('Draw announcement failed', e);
   }

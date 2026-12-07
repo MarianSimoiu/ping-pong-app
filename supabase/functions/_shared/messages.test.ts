@@ -4,6 +4,7 @@ import { assertEquals } from 'jsr:@std/assert@1';
 import {
   challengesAnnounced,
   challengesChanged,
+  matchTimeRequested,
   challengesReminder,
   doublesConfirmed,
   doublesDeclined,
@@ -285,5 +286,23 @@ Deno.test('two-way challenges: your challenges changed', () => {
   assertEquals(
     challengesChanged({ opponents: [] }).body,
     'Nobody left to play for now: you get new opponents when players join.',
+  );
+});
+
+Deno.test('player pace: a time asked for a match with no time yet', () => {
+  assertEquals(
+    matchTimeRequested({
+      tournamentId: 't1',
+      tournament: 'Last Serve of 2026',
+      match: 'semifinal',
+      asker: 'Ana',
+      at: '2026-12-16T12:00:00Z',
+    }),
+    {
+      title: 'Ana would like to play your semifinal',
+      body: 'On Wed 16 Dec, 14:00. Open Last Serve of 2026 to accept or suggest another time.',
+      url: '/tournaments/t1',
+      tag: 'match-time-t1',
+    },
   );
 });

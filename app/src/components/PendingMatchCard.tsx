@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/Avatar';
+import { PaceSheet } from '@/components/MatchSheets';
 import { PlayerLink } from '@/components/PlayerLink';
 import { useBadges } from '@/context/BadgesContext';
 import { boostLabel } from '@/lib/challenges';
@@ -9,6 +10,8 @@ import { pickDeclineLine, pickMatchResultLine, pickPendingLine } from '@/lib/com
 import { formatTimestamp } from '@/lib/format';
 import { confirmMatch } from '@/lib/matches';
 import { showAlert } from '@/lib/platformAlert';
+import { clubDay, paceDays } from '@/lib/schedule';
+import { hasNextMatch, type Pace } from '@/lib/tournaments';
 import type { PendingMatch } from '@/lib/types';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
 
@@ -19,10 +22,10 @@ export function useMatchConfirm(onDone: () => void | Promise<void>) {
   const { refresh: refreshBadges } = useBadges();
   const [actingId, setActingId] = useState<string | null>(null);
   const act = useCallback(
-    async (match: PendingMatch, action: 'confirm' | 'decline') => {
+    async (match: PendingMatch, action: 'confirm' | 'decline', pace?: Pace) => {
       setActingId(match.matchId);
       try {
-        const result = await confirmMatch(match.matchId, action);
+        const result = await confirmMatch(match.matchId, action, pace);
         // A confirmed result can move tiers: refresh the rings (and the tier popup).
         if (action === 'confirm') refreshBadges();
         if (action === 'confirm' && result.you) {
@@ -55,7 +58,8 @@ export function useMatchConfirm(onDone: () => void | Promise<void>) {
 }
 
 // A singles match the opponent recorded against the viewer, waiting for them
-// to confirm or decline it.
+// to confirm or decline it. A tournament result that takes them to another
+// match asks when they'd like to play it first (0034).
 export function PendingMatchCard({
   match: m,
   busy,
@@ -64,11 +68,14 @@ export function PendingMatchCard({
 }: {
   match: PendingMatch;
   busy: boolean;
-  onConfirm: () => void;
+  onConfirm: (pace?: Pace) => void | Promise<void>;
   onDecline: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const t = m.tournament;
+  const goesOn = !!t?.round && !!t.totalRounds && hasNextMatch(m.iWon, t.round, t.totalRounds);
+  const [asking, setAsking] = useState(false);
   return (
     <View style={styles.card}>
       {m.tournament && <Text style={styles.kicker}>🏆 {m.tournament.name} · tournament result</Text>}
@@ -92,13 +99,32 @@ export function PendingMatchCard({
         Sets (you–{m.submitterName}): {m.games.map((g) => `${g.myScore}–${g.opponentScore}`).join(', ')}
       </Text>
       <View style={styles.actions}>
-        <Pressable style={[styles.confirmBtn, busy && { opacity: 0.5 }]} onPress={onConfirm} disabled={busy}>
+        <Pressable
+          style={[styles.confirmBtn, busy && { opacity: 0.5 }]}
+          onPress={() => (goesOn ? setAsking(true) : onConfirm())}
+          disabled={busy}
+        >
           <Text style={styles.confirmText}>Confirm</Text>
         </Pressable>
         <Pressable style={[styles.declineBtn, busy && { opacity: 0.5 }]} onPress={onDecline} disabled={busy}>
           <Text style={styles.declineText}>Decline</Text>
         </Pressable>
       </View>
+      {asking && t && (
+        <PaceSheet
+          title={m.iWon ? 'You won! When do you want to play your next match?' : 'When do you want to play for third place?'}
+          subtitle={`${t.name}: the result counts once you confirm it.`}
+          days={paceDays(clubDay(Date.now()), t.bestOf ?? 3)}
+          bestOf={t.bestOf ?? 3}
+          table={[]}
+          confirmLabel="Confirm result"
+          onDismiss={() => setAsking(false)}
+          onConfirm={async (pace) => {
+            setAsking(false);
+            await onConfirm(pace);
+          }}
+        />
+      )}
     </View>
   );
 }

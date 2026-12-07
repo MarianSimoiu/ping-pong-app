@@ -199,7 +199,7 @@ export function HomeScreen({ navigation }: HomeStackScreenProps<'Home'>) {
                 key={m.matchId}
                 match={m}
                 busy={singles.actingId === m.matchId}
-                onConfirm={() => singles.act(m, 'confirm')}
+                onConfirm={(pace) => singles.act(m, 'confirm', pace)}
                 onDecline={() => singles.act(m, 'decline')}
               />
             ))}
