@@ -59,6 +59,11 @@ export type TournamentsStackParamList = {
     playerAName: string;
     playerBName: string;
     bestOf: number;
+    // To ask a player who goes on when they'd like to play next (0034).
+    round?: number;
+    totalRounds?: number;
+    mySide?: 'a' | 'b' | null;
+    askPace?: boolean;
   };
   PlayerProfile: PlayerProfileParams;
   HowRatingsWork: undefined;

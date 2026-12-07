@@ -1,5 +1,6 @@
 import { challengesTwoWayLive } from '@/lib/challenges';
 import { readyToPlayLive } from '@/lib/ready';
+import { tournamentPaceLive } from '@/lib/tournaments';
 import { clubDay } from '@/lib/schedule';
 
 // "What's new": a short note about an update, shown once to each player on
@@ -30,6 +31,29 @@ export type Update = {
 export type HomeSection = 'ready' | 'challenges';
 
 export const UPDATES: Update[] = [
+  {
+    id: '2026-12-tournament-pace',
+    until: '2027-01-31',
+    emoji: '⏱',
+    title: 'New: you choose when you play',
+    subtitle: 'In tournaments the players set the pace now: no more set days for each round.',
+    points: [
+      {
+        icon: '🗓',
+        text: 'When you join a tournament, and when you win a match, choose: as soon as possible, or a day and time (tomorrow, the day after, up to a week ahead).',
+      },
+      { icon: '⚡', text: 'Both as soon as possible? Your match gets the first free time on the table.' },
+      {
+        icon: '🤝',
+        text: 'Picked a day? Your opponent accepts it or suggests another time. Nobody has to play sooner than they want.',
+      },
+      {
+        icon: '🙋',
+        text: 'Don’t choose and it’s as soon as possible. You can change it on the tournament page until your match has a time.',
+      },
+    ],
+    live: tournamentPaceLive,
+  },
   {
     id: '2026-12-challenges-two-way',
     until: '2027-01-15',

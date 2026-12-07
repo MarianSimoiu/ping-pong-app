@@ -3,7 +3,7 @@
 
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
-import { matchOverdue, matchScheduled, type PushMessage } from './messages.ts';
+import { matchOverdue, matchScheduled, matchTimeRequested, type PushMessage } from './messages.ts';
 import { notifyEach } from './notify.ts';
 import { clubDate, clubDayStart, matchName } from './rounds.ts';
 
@@ -13,6 +13,7 @@ type Send = (admin: SupabaseClient, notes: Note[]) => Promise<void>;
 // What the app asks match-schedule for (pure, testable). The database checks
 // the rules themselves (who, when, no clash on the table).
 export type ScheduleRequest =
+  | { action: 'pace'; tournamentId: string; round: number | null; at: string | null }
   | { action: 'propose' | 'move'; matchId: string; at: string }
   | { action: 'accept' | 'decline' | 'withdraw'; matchId: string }
   | { action: 'dates'; tournamentId: string; round: number; startsOn: string; endsOn: string }
@@ -27,6 +28,17 @@ export function parseScheduleRequest(
   body: Record<string, unknown>,
 ): { ok: true; value: ScheduleRequest } | { ok: false; error: string } {
   const action = body.action;
+  if (action === 'pace') {
+    const tournamentId = text(body.tournamentId);
+    if (!tournamentId) return { ok: false, error: 'tournamentId is required' };
+    const round = body.round ?? null;
+    if (round !== null && (typeof round !== 'number' || !Number.isInteger(round) || round < 1)) {
+      return { ok: false, error: 'Which match?' };
+    }
+    const pace = parsePace({ at: body.at ?? null });
+    if (pace === 'bad' || !pace) return { ok: false, error: 'Pick a day and a time' };
+    return { ok: true, value: { action, tournamentId, round, at: pace.at } };
+  }
   if (action === 'dates') {
     const tournamentId = text(body.tournamentId);
     const round = body.round;
@@ -50,7 +62,40 @@ export function parseScheduleRequest(
     if (!winnerId) return { ok: false, error: 'Who goes through?' };
     return { ok: true, value: { action, matchId, winnerId } };
   }
-  return { ok: false, error: 'action must be propose, accept, decline, withdraw, move, dates or walkover' };
+  return { ok: false, error: 'action must be pace, propose, accept, decline, withdraw, move, dates or walkover' };
+}
+
+// When a player would like to play a match (migration 0034): `at`, or as
+// soon as possible (null). Sent with a registration, and with a result that
+// takes the player to another match.
+export type PaceChoice = { at: string | null };
+
+// A pace from a request body: null if there's none, 'bad' if it can't be read.
+export function parsePace(v: unknown): PaceChoice | null | 'bad' {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'object') return 'bad';
+  const at = (v as { at?: unknown }).at;
+  if (at === undefined || at === null) return { at: null };
+  if (typeof at !== 'string') return 'bad';
+  const when = new Date(at);
+  return Number.isNaN(when.getTime()) ? 'bad' : { at: when.toISOString() };
+}
+
+// Keeps a player's choice for their next match, after the one in `round`
+// (the final, or the third-place match after a semifinal): nothing after the
+// last round. The database's message if it refuses the time, else null.
+export async function chooseNextMatchPace(
+  admin: SupabaseClient,
+  o: { tournamentId: string; playerId: string; round: number; totalRounds: number; pace: PaceChoice | null },
+): Promise<string | null> {
+  if (!o.pace || o.round >= o.totalRounds) return null;
+  const { error } = await admin.rpc('set_tournament_pace', {
+    p_tournament: o.tournamentId,
+    p_player: o.playerId,
+    p_round: o.round + 1,
+    p_at: o.pace.at,
+  });
+  return error ? error.message : null;
 }
 
 async function names(admin: SupabaseClient, ids: string[]): Promise<Map<string, string>> {
@@ -62,7 +107,8 @@ async function names(admin: SupabaseClient, ids: string[]): Promise<Map<string, 
 // Tells both players of each match in the tournament that got a time (or a
 // new one) they haven't been told: claimed first, so two calls can't both
 // send it. `skip` already knows (the player who just accepted the time);
-// `moved` for a time that changed. Never throws.
+// `moved` for a time that changed. And a time asked for from the players'
+// wishes (0034), to the player asked. Never throws.
 export async function announceSchedules(
   admin: SupabaseClient,
   tournamentId: string,
@@ -79,15 +125,37 @@ export async function announceSchedules(
       .not('scheduled_at', 'is', null)
       .select('round, slot, player_a, player_b, scheduled_at');
     if (error) throw error;
-    if (!claimed || claimed.length === 0) return;
+    const { data: asked, error: askedError } = await admin
+      .from('tournament_matches')
+      .update({ proposal_announced: true })
+      .eq('tournament_id', tournamentId)
+      .eq('proposal_announced', false)
+      .eq('status', 'ready')
+      .not('proposed_at', 'is', null)
+      .select('round, slot, player_a, player_b, proposed_at, proposed_by');
+    if (askedError) throw askedError;
+    if ((!claimed || claimed.length === 0) && (!asked || asked.length === 0)) return;
 
     const { data: t, error: tError } = await admin.from('tournaments').select('name, size').eq('id', tournamentId).single();
     if (tError) throw tError;
     const total = Math.log2(t.size);
-    const nameOf = await names(admin, claimed.flatMap((m) => [m.player_a, m.player_b]));
+    const nameOf = await names(admin, [...(claimed ?? []), ...(asked ?? [])].flatMap((m) => [m.player_a, m.player_b]));
 
     const notes: Note[] = [];
-    for (const m of claimed) {
+    for (const m of asked ?? []) {
+      const other = m.proposed_by === m.player_a ? m.player_b : m.player_a;
+      notes.push({
+        playerId: other,
+        message: matchTimeRequested({
+          tournamentId,
+          tournament: t.name,
+          match: matchName(m.round, total, m.slot),
+          asker: nameOf.get(m.proposed_by) ?? 'Your opponent',
+          at: m.proposed_at,
+        }),
+      });
+    }
+    for (const m of claimed ?? []) {
       for (const [me, them] of [[m.player_a, m.player_b], [m.player_b, m.player_a]] as [string, string][]) {
         if (me === opts.skip) continue;
         notes.push({

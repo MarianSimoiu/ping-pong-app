@@ -9,6 +9,8 @@ import {
   dayLabel,
   formatMatchTime,
   isOverdue,
+  PACE_MARGIN_MS,
+  paceDayLabel,
   pickableDays,
   proposalDays,
   slotMinutes,
@@ -21,6 +23,7 @@ import {
   proposeMatchTime,
   scoreLine,
   sideAWon,
+  type Pace,
   type TournamentNode,
 } from '@/lib/tournaments';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
@@ -28,7 +31,7 @@ import { radius, spacing, useTheme, type Colors } from '@/theme';
 // A tournament match's time, picked from the club's hours (lib/schedule.ts):
 // the days on a row, then that day's start times; the ones taken on the table
 // or already past are greyed out. `current` is the match's time now (shown
-// dashed, not pickable).
+// dashed, not pickable). `labelOf` names the days ("Today", "Tomorrow", …).
 export function MatchTimePicker({
   days,
   bestOf,
@@ -38,6 +41,7 @@ export function MatchTimePicker({
   value,
   onChange,
   now,
+  labelOf = dayLabel,
 }: {
   days: string[];
   bestOf: number;
@@ -47,6 +51,7 @@ export function MatchTimePicker({
   value: string | null;
   onChange: (iso: string | null) => void;
   now: number;
+  labelOf?: (day: string, now: number) => string;
 }) {
   const styles = useStyles();
   // Opens on the match's own day when it can be picked.
@@ -63,7 +68,7 @@ export function MatchTimePicker({
         {days.map((d) => (
           <Chip
             key={d}
-            label={dayLabel(d, now)}
+            label={labelOf(d, now)}
             selected={d === day}
             onPress={() => {
               setDay(d);
@@ -82,7 +87,7 @@ export function MatchTimePicker({
               selected={value === o.iso}
               disabled={!o.free || isCurrent}
               current={isCurrent}
-              accessibilityLabel={`${dayLabel(day, now)} ${o.hhmm}${isCurrent ? ', its time now' : o.past ? ', past' : !o.free ? ', taken' : ''}`}
+              accessibilityLabel={`${labelOf(day, now)} ${o.hhmm}${isCurrent ? ', its time now' : o.past ? ', past' : !o.free ? ', taken' : ''}`}
               onPress={() => onChange(o.iso)}
             />
           );
@@ -133,8 +138,9 @@ function Chip({
   );
 }
 
-// A player asks to move their match: from today up to a day after the day it
-// was set for. It moves once the opponent accepts.
+// A player asks for another time for their match, up to a week ahead
+// (0034): it moves once the opponent accepts. A match with no time yet: the
+// other player asked for one, and this answers with another.
 export function ProposeTimeSheet({
   node,
   bestOf,
@@ -155,7 +161,8 @@ export function ProposeTimeSheet({
   const [value, setValue] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const days = pickableDays(proposalDays(node.plannedOn, now), bestOf, now);
+  const days = pickableDays(proposalDays(now), bestOf, now);
+  const unset = !node.scheduledAt;
 
   async function submit() {
     if (!value) return;
@@ -174,8 +181,12 @@ export function ProposeTimeSheet({
     <BottomSheet visible onDismiss={busy ? () => {} : onDismiss} nativeID="propose-time-sheet">
       <SheetHeader
         icon={<Text style={styles.icon}>🗓</Text>}
-        title="Propose another time"
-        subtitle={`${opponent} has to accept it. Until then it stays ${node.scheduledAt ? formatMatchTime(node.scheduledAt, now) : 'as it is'}.`}
+        title={unset ? 'Suggest another time' : 'Propose another time'}
+        subtitle={
+          unset
+            ? `${opponent} has to accept it, or suggest another one.`
+            : `${opponent} has to accept it. Until then it stays ${formatMatchTime(node.scheduledAt!, now)}.`
+        }
       />
       {days.length > 0 ? (
         <MatchTimePicker
@@ -189,17 +200,138 @@ export function ProposeTimeSheet({
           now={now}
         />
       ) : (
-        <Text style={styles.note}>There's no day left to move it to: ask the organizer.</Text>
+        <Text style={styles.note}>There's no day left this week: ask the organizer.</Text>
       )}
       {error && <Text style={styles.error}>{error}</Text>}
       <SheetButton
-        label={value ? `Propose ${formatMatchTime(value, now)}` : 'Pick a time'}
+        label={value ? `${unset ? 'Suggest' : 'Propose'} ${formatMatchTime(value, now)}` : 'Pick a time'}
         onPress={submit}
         busy={busy}
         disabled={!value}
       />
       <SheetButton label="Back" onPress={onDismiss} secondary />
     </BottomSheet>
+  );
+}
+
+// When a player would like to play a tournament match (migration 0034): as
+// soon as possible, or a day and a time ("Tomorrow", "Day after tomorrow", …
+// up to a week ahead). Asked when they join, and when a result takes them to
+// another match; they can change it until the match has a time. A day and
+// time is asked of their opponent, who accepts it or suggests another, so
+// nobody plays sooner than they want. `days`: the ones to choose from
+// (paceDays); `onConfirm` saves it (and closes the sheet).
+export function PaceSheet({
+  title,
+  subtitle,
+  days,
+  bestOf,
+  table,
+  initial,
+  confirmLabel,
+  onDismiss,
+  onConfirm,
+}: {
+  title: string;
+  subtitle: string;
+  days: string[];
+  bestOf: number;
+  table: TableTime[];
+  initial?: Pace | null;
+  confirmLabel: string;
+  onDismiss: () => void;
+  onConfirm: (pace: Pace) => Promise<void>;
+}) {
+  const styles = useStyles();
+  // The times offered start a quarter of an hour ahead, as the server wants.
+  const [now] = useState(() => Date.now() + PACE_MARGIN_MS);
+  const [another, setAnother] = useState(!!initial?.at);
+  const [at, setAt] = useState<string | null>(initial?.at ?? null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit() {
+    if (another && !at) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm({ at: another ? at : null });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Something went wrong');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <BottomSheet visible onDismiss={busy ? () => {} : onDismiss} nativeID="pace-sheet">
+      <SheetHeader icon={<Text style={styles.icon}>⏱️</Text>} title={title} subtitle={subtitle} />
+      <PaceOption
+        title="As soon as possible"
+        text="The first free time on the table, once your opponent's ready too."
+        selected={!another}
+        onPress={() => setAnother(false)}
+      />
+      <PaceOption
+        title="Another day"
+        text="Pick the day and time. Your opponent accepts it or suggests another."
+        selected={another}
+        onPress={() => setAnother(true)}
+      />
+      {another &&
+        (days.length > 0 ? (
+          <MatchTimePicker
+            days={days}
+            bestOf={bestOf}
+            table={table}
+            matchId=""
+            current={null}
+            value={at}
+            onChange={setAt}
+            now={now}
+            labelOf={paceDayLabel}
+          />
+        ) : (
+          <Text style={styles.note}>There's no day left to choose this week.</Text>
+        ))}
+      {error && <Text style={styles.error}>{error}</Text>}
+      <SheetButton
+        label={another && at ? `${confirmLabel} · ${formatMatchTime(at, now)}` : confirmLabel}
+        onPress={submit}
+        busy={busy}
+        disabled={another && !at}
+      />
+      <SheetButton label="Back" onPress={onDismiss} secondary />
+    </BottomSheet>
+  );
+}
+
+function PaceOption({
+  title,
+  text,
+  selected,
+  onPress,
+}: {
+  title: string;
+  text: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      aria-checked={selected}
+      accessibilityLabel={title}
+      onPress={onPress}
+      style={[styles.option, selected && styles.optionSelected]}
+    >
+      <View style={[styles.radio, selected && styles.radioSelected]}>{selected && <View style={styles.radioDot} />}</View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.optionTitle}>{title}</Text>
+        <Text style={styles.optionText}>{text}</Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -411,6 +543,30 @@ function createStyles(colors: Colors) {
     chipTextSelected: { color: colors.primaryText },
     chipTextDisabled: { color: colors.textMuted, textDecorationLine: 'line-through' },
     legend: { color: colors.textMuted, fontSize: 12 },
+    option: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      backgroundColor: colors.surface,
+    },
+    optionSelected: { borderColor: colors.primary },
+    radio: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      borderWidth: 2,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    radioSelected: { borderColor: colors.primary },
+    radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary },
+    optionTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
+    optionText: { color: colors.textMuted, fontSize: 13, lineHeight: 18, marginTop: 2 },
     note: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
     error: { color: colors.danger, fontSize: 14 },
     action: {

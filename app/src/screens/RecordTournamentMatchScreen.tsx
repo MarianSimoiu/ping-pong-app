@@ -10,10 +10,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { PaceSheet } from '@/components/MatchSheets';
 import { useBadges } from '@/context/BadgesContext';
 import type { RawGameInput } from '@/lib/matches';
 import { showAlert } from '@/lib/platformAlert';
-import { recordTournamentMatch } from '@/lib/tournaments';
+import { clubDay, paceDays } from '@/lib/schedule';
+import { hasNextMatch, recordTournamentMatch, type Pace } from '@/lib/tournaments';
 import type { TournamentsStackScreenProps } from '@/navigation/types';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
 
@@ -25,11 +27,13 @@ export function RecordTournamentMatchScreen({
 }: TournamentsStackScreenProps<'RecordTournamentMatch'>) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { tournamentMatchId, playerAName, playerBName, bestOf } = route.params;
+  const { tournamentMatchId, playerAName, playerBName, bestOf, round, totalRounds, mySide, askPace } = route.params;
   const { refresh: refreshBadges } = useBadges();
   const [rows, setRows] = useState<GameRow[]>([{ a: '', b: '' }]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A result that takes you to another match: when you'd like to play it (0034).
+  const [nextAsk, setNextAsk] = useState<{ games: RawGameInput[]; won: boolean } | null>(null);
 
   function setRow(i: number, key: 'a' | 'b', value: string) {
     setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, [key]: value } : r)));
@@ -56,9 +60,22 @@ export function RecordTournamentMatchScreen({
       setError('Enter at least one game');
       return;
     }
+    if (askPace && mySide && round && totalRounds) {
+      const aGames = games.filter((g) => g.score_a > g.score_b).length;
+      const aWon = games.length === 1 ? games[0].score_a > games[0].score_b : aGames > games.length - aGames;
+      const won = (mySide === 'a') === aWon;
+      if (hasNextMatch(won, round, totalRounds)) {
+        setNextAsk({ games, won });
+        return;
+      }
+    }
+    await send(games);
+  }
+
+  async function send(games: RawGameInput[], pace?: Pace) {
     setSubmitting(true);
     try {
-      const recorded = await recordTournamentMatch({ tournamentMatchId, games });
+      const recorded = await recordTournamentMatch({ tournamentMatchId, games, ...(pace ? { pace } : {}) });
       if (recorded.status === 'pending') {
         // A player's result counts once their opponent confirms it (0028).
         showAlert(
@@ -71,6 +88,7 @@ export function RecordTournamentMatchScreen({
       navigation.goBack();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to record match');
+      if (pace) throw e; // shown in the sheet
     } finally {
       setSubmitting(false);
     }
@@ -133,6 +151,22 @@ export function RecordTournamentMatchScreen({
           )}
         </Pressable>
       </ScrollView>
+      {nextAsk && (
+        <PaceSheet
+          title={
+            nextAsk.won ? 'You won! When do you want to play your next match?' : 'When do you want to play for third place?'
+          }
+          subtitle="Your opponent confirms the result, then your next match gets its time."
+          days={paceDays(clubDay(Date.now()), bestOf)}
+          bestOf={bestOf}
+          table={[]}
+          confirmLabel="Record result"
+          onDismiss={() => setNextAsk(null)}
+          onConfirm={async (pace) => {
+            await send(nextAsk.games, pace);
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 }

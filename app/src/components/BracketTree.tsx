@@ -58,8 +58,9 @@ export type BracketTreeProps = {
   avatarOf: (id: string | null) => string | null;
   roundTitle: (round: number) => string;
   roundDays: (round: number) => string | null;
-  canEditRound: (round: number) => boolean;
-  onEditRound: (round: number) => void;
+  // (Admins changed a round's days before 0034: rounds have no dates now.)
+  canEditRound?: (round: number) => boolean;
+  onEditRound?: (round: number) => void;
   // Whether the signed-in player can open a match (to record or manage it).
   canPress: (node: TournamentNode) => boolean;
   onPressMatch: (node: TournamentNode) => void;
@@ -215,11 +216,11 @@ export function BracketTree(props: BracketTreeProps) {
                     </Text>
                     <View style={styles.headerSub}>
                       {days && <Text style={styles.headerDays}>{days}</Text>}
-                      {props.canEditRound(round) && (
+                      {!!props.canEditRound?.(round) && (
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={`Change the days of the ${title.toLowerCase()}`}
-                          onPress={() => props.onEditRound(round)}
+                          onPress={() => props.onEditRound?.(round)}
                           hitSlop={8}
                         >
                           <Text style={styles.editLink}>Edit</Text>
@@ -578,6 +579,8 @@ function MatchBox({
   const overdue = isOverdue(node, now);
   const score = winningScore(node);
   const time = ready && node.scheduledAt ? formatMatchTime(node.scheduledAt, now) : null;
+  // No time yet (0034): the time one of them asked for, until the other accepts.
+  const asked = ready && !node.scheduledAt && node.proposedAt ? formatMatchTime(node.proposedAt, now) : null;
   const pressable = canPress(node);
   const fallback = node.status === 'pending' ? 'TBD' : 'Bye';
   const nameA = nameOf(node.playerA, fallback);
@@ -611,6 +614,13 @@ function MatchBox({
       </Text>
     );
     said = overdue ? `was due ${time}` : time;
+  } else if (asked) {
+    middle = (
+      <Text style={[styles.midMuted, pressable && styles.midAction]} numberOfLines={1}>
+        {asked}?{pressable ? ' ›' : ''}
+      </Text>
+    );
+    said = `${asked} asked for, not agreed yet`;
   }
 
   // Each player's points in every game, on their row: the match's, or the

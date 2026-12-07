@@ -259,6 +259,24 @@ export function matchTimeProposed(o: {
   };
 }
 
+// To the other player when a match with no time yet is asked for a time
+// (migration 0034: one of the two chose a day, or suggested another time):
+// they accept it or suggest another, but can't just turn it down.
+export function matchTimeRequested(o: {
+  tournamentId: string;
+  tournament: string;
+  match: string;
+  asker: string;
+  at: string;
+}): PushMessage {
+  return {
+    title: `${o.asker} would like to play your ${o.match}`,
+    body: `On ${clubTime(o.at)}. Open ${o.tournament} to accept or suggest another time.`,
+    url: tournamentPage(o.tournamentId),
+    tag: `match-time-${o.tournamentId}`,
+  };
+}
+
 // To the player who proposed, when the other keeps the time.
 export function matchTimeDeclined(o: {
   tournamentId: string;

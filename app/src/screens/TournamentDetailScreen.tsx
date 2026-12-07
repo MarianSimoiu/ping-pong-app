@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BracketTree } from '@/components/BracketTree';
 import { Countdown } from '@/components/Countdown';
 import { DateTimeField } from '@/components/DateTimeField';
-import { ManageMatchSheet, ProposeTimeSheet } from '@/components/MatchSheets';
+import { ManageMatchSheet, PaceSheet, ProposeTimeSheet } from '@/components/MatchSheets';
 import { PlayerName } from '@/components/PlayerLink';
 import { PotRules, PotsList, withYou } from '@/components/PotsList';
 import {
@@ -30,10 +30,12 @@ import { confirmMatch } from '@/lib/matches';
 import { confirmAction, showAlert } from '@/lib/platformAlert';
 import { fetchIsAdmin, fetchMyProfile } from '@/lib/players';
 import {
-  clubDay,
+  firstPlayDay,
+  formatDay,
   formatDayRange,
   formatMatchTime,
   isOverdue,
+  paceDays,
   pickableDays,
   proposalDays,
   slotMinutes,
@@ -43,6 +45,7 @@ import {
   cancelTournament,
   fetchTournamentDetail,
   finalOf,
+  hasNextMatch,
   isPastKickoff,
   isThirdPlace,
   MIN_TOURNAMENT_PLAYERS,
@@ -51,11 +54,12 @@ import {
   rescheduleTournament,
   roundDaysShown,
   scoreLine,
-  setRoundDates,
+  setTournamentPace,
   sideAWon,
   startTournamentNow,
   thirdPlaces,
   withdrawFromTournament,
+  type Pace,
   type PendingResult,
   type TournamentDetail,
   type TournamentNode,
@@ -74,6 +78,16 @@ function roundLabel(round: number, totalRounds: number, slot = 0): string {
   if (fromEnd === 3) return 'Round of 16';
   if (fromEnd === 4) return 'Round of 32';
   return `Round ${round}`;
+}
+
+// One match of a round, as in "your semifinal" (_shared/rounds.ts matchName).
+function matchNoun(round: number, totalRounds: number, slot = 0): string {
+  if (isThirdPlace({ round, slot }, totalRounds)) return 'third-place match';
+  const fromEnd = totalRounds - round;
+  if (fromEnd === 0) return 'final';
+  if (fromEnd === 1) return 'semifinal';
+  if (fromEnd === 2) return 'quarterfinal';
+  return `round ${round} match`;
 }
 
 // Where the signed-in player stands in a drawn bracket. A semifinal lost
@@ -126,11 +140,18 @@ type Busy =
   | 'accept'
   | 'decline'
   | 'takeBack'
-  | 'dates'
   | 'confirmResult'
   | 'declineResult'
   | null;
 type Sheet = { kind: 'propose' | 'manage'; nodeId: string } | null;
+// Choosing when to play (0034): joining, your first match, your next match,
+// or confirming a result that takes you to another match.
+type PaceAsk =
+  | { kind: 'join' }
+  | { kind: 'first' }
+  | { kind: 'next'; round: number; match: string }
+  | { kind: 'confirm'; matchId: string; round: number; won: boolean; score: string }
+  | null;
 
 export function TournamentDetailScreen({ route, navigation }: TournamentsStackScreenProps<'TournamentDetail'>) {
   const { colors, scheme } = useTheme();
@@ -149,9 +170,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
   const [rescheduling, setRescheduling] = useState(false);
   const [newKickoff, setNewKickoff] = useState('');
   const [sheet, setSheet] = useState<Sheet>(null);
-  // An admin changing a round's days, and what came of the last change.
-  const [editingRound, setEditingRound] = useState<{ round: number; startsOn: string; endsOn: string } | null>(null);
-  const [roundNotice, setRoundNotice] = useState<{ round: number; text: string } | null>(null);
+  const [paceAsk, setPaceAsk] = useState<PaceAsk>(null);
 
   const load = useCallback(async () => {
     try {
@@ -248,7 +267,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     );
   }
 
-  const { tournament, participants, nodes, nameById, totalRounds, rounds: roundDays, table } = detail;
+  const { tournament, participants, nodes, nameById, totalRounds, rounds: roundDays, table, paces, paceLive } = detail;
   // "AUTUMN OPEN 2026" on its trophy and medals: the year it ended, or (before
   // that) the year of its kickoff. Their look goes by the month it kicks off.
   const letteredAt = tournament.endedAt ?? tournament.kickoffAt ?? tournament.createdAt;
@@ -331,6 +350,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
       playerAName: nameOf(node.playerA, 'A'),
       playerBName: nameOf(node.playerB, 'B'),
       bestOf: tournament.bestOf,
+      // To ask when you'd like to play your next match (0034).
+      round: node.round,
+      totalRounds,
+      mySide: node.playerA === meId ? 'a' : node.playerB === meId ? 'b' : null,
+      askPace: paceLive,
     });
   }
 
@@ -353,44 +377,26 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
 
   const clock = Date.now();
   const roundDates = (round: number) => roundDays.find((r) => r.round === round) ?? null;
+
+  // What you chose for your match in `round` (0034): that round's choice, or
+  // for your first match the one from when you joined; else as soon as possible.
+  const played = !!meId && nodes.some((n) => n.status === 'completed' && n.playerA && n.playerB && (n.playerA === meId || n.playerB === meId));
+  function myWish(round: number): Pace | null {
+    const own = paces.find((p) => p.playerId === meId && p.round === round);
+    const first = !own && !played ? paces.find((p) => p.playerId === meId && p.round === 0) : undefined;
+    return own ?? first ?? null;
+  }
+  const wishText = (p: Pace | null) => (p?.at ? formatMatchTime(p.at, clock) : 'as soon as possible');
+  const choosePace = (ask: Exclude<PaceAsk, null>) => {
+    setActionError(null);
+    setPaceAsk(ask);
+  };
   const sheetNode = sheet ? nodes.find((n) => n.id === sheet.nodeId) ?? null : null;
   const closeSheet = () => setSheet(null);
   const sheetDone = () => {
     setSheet(null);
     load();
   };
-
-  function openRoundDates(round: number) {
-    const dates = roundDates(round);
-    const today = clubDay(clock);
-    setRoundNotice(null);
-    setActionError(null);
-    setEditingRound({ round, startsOn: dates?.startsOn ?? today, endsOn: dates?.endsOn ?? today });
-  }
-
-  function saveRoundDates() {
-    if (!editingRound) return;
-    const { round, startsOn, endsOn } = editingRound;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startsOn) || !/^\d{4}-\d{2}-\d{2}$/.test(endsOn)) {
-      setActionError('Pick the first and last day');
-      return;
-    }
-    if (endsOn < startsOn) {
-      setActionError("The last day can't be before the first");
-      return;
-    }
-    run('dates', async () => {
-      const { moved } = await setRoundDates({ tournamentId, round, startsOn, endsOn });
-      setEditingRound(null);
-      setRoundNotice({
-        round,
-        text:
-          moved === 0
-            ? 'Saved. Every match already fits these days.'
-            : `Saved. ${moved === 1 ? '1 match has' : `${moved} matches have`} a new time in these days; the players are told.`,
-      });
-    });
-  }
 
   const button = (
     label: string,
@@ -470,6 +476,12 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             {unrated ? ' Until you play a rated match, you count as 1500.' : ''} You'll get a notification with your
             first opponent.
           </Text>
+          {paceLive && (
+            <Text style={styles.paceLine} testID="first-match-pace">
+              Your first match: <Text style={styles.strong}>{wishText(myWish(0))}</Text>
+            </Text>
+          )}
+          {paceLive && button('Change when you play', () => choosePace({ kind: 'first' }), null, 'secondary')}
           {button('Withdraw', withdraw, 'withdraw', 'secondary')}
         </View>
       );
@@ -481,7 +493,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             Join before kickoff and see which pot your rating puts you in.
             {unrated ? " No matches yet? You're in too: you count as 1500." : ''}
           </Text>
-          {button('Register', () => run('register', () => registerForTournament(tournamentId)), 'register')}
+          {button(
+            'Register',
+            () => (paceLive ? choosePace({ kind: 'join' }) : run('register', () => registerForTournament(tournamentId))),
+            'register',
+          )}
         </View>
       );
     }
@@ -591,12 +607,18 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
       const overdue = !result && isOverdue(node, clock);
       const askedByThem = ready && !!node.proposedAt && node.proposedBy === path.opponent;
       const askedByMe = ready && !!node.proposedAt && node.proposedBy === meId;
+      // No time yet (0034): a time asked for, to accept or answer with another.
+      const unset = ready && !node.scheduledAt;
       const canPropose =
         ready &&
         !!node.scheduledAt &&
         !node.proposedAt &&
         !overdue &&
-        pickableDays(proposalDays(node.plannedOn, clock), tournament.bestOf, clock).length > 0;
+        pickableDays(proposalDays(clock), tournament.bestOf, clock).length > 0;
+      const suggest = () => {
+        setActionError(null);
+        setSheet({ kind: 'propose', nodeId: node.id });
+      };
       return (
         <View style={[styles.card, styles.cardHighlight]}>
           <Text style={styles.cardKicker}>Your match · {round}</Text>
@@ -618,7 +640,42 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
               what happens next.
             </Text>
           )}
-          {askedByThem && (
+          {unset && !node.proposedAt && <Text style={styles.cardText}>Its time is being set.</Text>}
+          {askedByThem && unset && (
+            <View style={styles.proposal} testID="time-asked">
+              <Text style={styles.proposalText}>
+                <PlayerName playerId={path.opponent} name={opponent} style={styles.strong} /> would like to play on{' '}
+                <Text style={styles.strong}>{formatMatchTime(node.proposedAt!, clock)}</Text>.
+              </Text>
+              <View style={styles.buttonRow}>
+                <View style={{ flex: 1 }}>
+                  {button('Accept', () => run('accept', () => answerMatchTime(node.id, 'accept')), 'accept')}
+                </View>
+                <View style={{ flex: 1 }}>{button('Another time', suggest, null, 'secondary')}</View>
+              </View>
+            </View>
+          )}
+          {askedByMe && unset && (
+            <View style={styles.proposal} testID="time-asked">
+              <Text style={styles.proposalText}>
+                You asked for <Text style={styles.strong}>{formatMatchTime(node.proposedAt!, clock)}</Text>. Waiting
+                for <PlayerName playerId={path.opponent} name={opponent} style={styles.strong} /> to accept it or
+                suggest another time.
+              </Text>
+              <View style={styles.buttonRow}>
+                <View style={{ flex: 1 }}>{button('Another time', suggest, null, 'secondary')}</View>
+                <View style={{ flex: 1 }}>
+                  {button(
+                    'As soon as possible',
+                    () => run('takeBack', () => answerMatchTime(node.id, 'withdraw')),
+                    'takeBack',
+                    'secondary',
+                  )}
+                </View>
+              </View>
+            </View>
+          )}
+          {askedByThem && !unset && (
             <View style={styles.proposal}>
               <Text style={styles.proposalText}>
                 <PlayerName playerId={path.opponent} name={opponent} style={styles.strong} /> asks to move it to{' '}
@@ -639,7 +696,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
               </View>
             </View>
           )}
-          {askedByMe && (
+          {askedByMe && !unset && (
             <View style={styles.proposal}>
               <Text style={styles.proposalText}>
                 You asked to move it to <Text style={styles.strong}>{formatMatchTime(node.proposedAt!, clock)}</Text>.
@@ -685,8 +742,28 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           ) : (
             'Your opponent is decided by an earlier match.'
           )}{' '}
-          Your match gets its time as soon as they've played.
+          {paceLive
+            ? 'It gets its time once they have.'
+            : "Your match gets its time as soon as they've played."}
         </Text>
+        {paceLive && (
+          <>
+            <Text style={styles.paceLine} testID="next-match-pace">
+              When you'd like to play it: <Text style={styles.strong}>{wishText(myWish(path.node.round))}</Text>
+            </Text>
+            {button(
+              'Change when you play',
+              () =>
+                choosePace({
+                  kind: 'next',
+                  round: path.node.round,
+                  match: matchNoun(path.node.round, totalRounds, path.node.slot),
+                }),
+              null,
+              'secondary',
+            )}
+          </>
+        )}
       </View>
     );
   }
@@ -706,6 +783,12 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     const who = <PlayerName playerId={opponentId} name={opponent} style={styles.strong} />;
 
     async function answer(action: 'confirm' | 'decline') {
+      // A result that takes you to another match: when you'd like to play it
+      // first (0034).
+      if (action === 'confirm' && paceLive && hasNextMatch(iWon, node.round, totalRounds)) {
+        choosePace({ kind: 'confirm', matchId: result.matchId, round: node.round, won: iWon, score });
+        return;
+      }
       if (
         action === 'decline' &&
         !(await confirmAction(
@@ -757,6 +840,71 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     );
   }
 
+  // When you'd like to play (0034): joining, your first or next match, or a
+  // result that takes you to another match.
+  function renderPaceSheet(ask: Exclude<PaceAsk, null>) {
+    const first = firstPlayDay(tournament, clock);
+    const copy = {
+      join: {
+        title: 'When do you want to play your first match?',
+        subtitle: `The first matches are on ${formatDay(first)}. You can change this until the draw.`,
+        confirm: 'Register',
+      },
+      first: {
+        title: 'When do you want to play your first match?',
+        subtitle: 'You can change it until the draw.',
+        confirm: 'Save',
+      },
+      next: {
+        title: `When do you want to play your ${ask.kind === 'next' ? ask.match : 'next match'}?`,
+        subtitle: 'You can change it until it has a time.',
+        confirm: 'Save',
+      },
+      confirm: {
+        title:
+          ask.kind === 'confirm' && !ask.won
+            ? 'When do you want to play for third place?'
+            : 'You won! When do you want to play your next match?',
+        subtitle: 'The result counts once you confirm it.',
+        confirm: 'Confirm result',
+      },
+    }[ask.kind];
+    const initial = ask.kind === 'first' ? myWish(0) : ask.kind === 'next' ? myWish(ask.round) : null;
+
+    async function save(pace: Pace) {
+      if (ask.kind === 'join') await registerForTournament(tournamentId, pace);
+      else if (ask.kind === 'first') await setTournamentPace(tournamentId, null, pace.at);
+      else if (ask.kind === 'next') await setTournamentPace(tournamentId, ask.round, pace.at);
+      else {
+        const answered = await confirmMatch(ask.matchId, 'confirm', pace);
+        refreshBadges(); // the result can move tiers
+        if (answered.you) {
+          const d = answered.you.delta;
+          showAlert(
+            'Result confirmed',
+            `You ${ask.won ? 'won' : 'lost'} ${ask.score}. Rating ${d >= 0 ? '+' : ''}${d}, now ${answered.you.rating}.`,
+          );
+        }
+      }
+      setPaceAsk(null);
+      await load();
+    }
+
+    return (
+      <PaceSheet
+        title={copy.title}
+        subtitle={copy.subtitle}
+        days={paceDays(first, tournament.bestOf, clock)}
+        bestOf={tournament.bestOf}
+        table={table}
+        initial={initial}
+        confirmLabel={copy.confirm}
+        onDismiss={() => setPaceAsk(null)}
+        onConfirm={save}
+      />
+    );
+  }
+
   // Admins: the matches not played on their day, to decide.
   function renderOverdue() {
     if (!isAdmin || tournament.status !== 'active') return null;
@@ -790,47 +938,6 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             <Text style={styles.record}>Decide ›</Text>
           </Pressable>
         ))}
-      </View>
-    );
-  }
-
-  function renderRoundEditor(round: number) {
-    if (!editingRound || editingRound.round !== round) return null;
-    const today = clubDay(clock);
-    return (
-      <View style={styles.card}>
-        <Text style={styles.cardNote}>
-          Days for the {roundLabel(round, totalRounds).toLowerCase()}. Its matches outside them get new times in them
-          (11:00 to 18:00), and the players are told.
-        </Text>
-        <View style={styles.buttonRow}>
-          <View style={styles.dateField}>
-            <Text style={styles.fieldLabel}>First day</Text>
-            <DateTimeField
-              mode="date"
-              label="First day"
-              value={editingRound.startsOn}
-              onChange={(v) => setEditingRound({ ...editingRound, startsOn: v })}
-            />
-          </View>
-          <View style={styles.dateField}>
-            <Text style={styles.fieldLabel}>Last day</Text>
-            <DateTimeField
-              mode="date"
-              label="Last day"
-              value={editingRound.endsOn}
-              min={today}
-              onChange={(v) => setEditingRound({ ...editingRound, endsOn: v })}
-            />
-          </View>
-        </View>
-        {actionError && <Text style={styles.actionError}>{actionError}</Text>}
-        <View style={styles.buttonRow}>
-          <View style={{ flex: 1 }}>{button('Save', saveRoundDates, 'dates')}</View>
-          <View style={{ flex: 1 }}>
-            {button('Back', () => (setEditingRound(null), setActionError(null)), null, 'secondary')}
-          </View>
-        </View>
       </View>
     );
   }
@@ -936,9 +1043,17 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
       <>
         {tournament.status === 'completed' ? renderPodium() : renderPrizes()}
         {tournament.status === 'active' && renderMyPath()}
-        {actionError && !editingRound && <Text style={styles.actionError}>{actionError}</Text>}
+        {actionError && <Text style={styles.actionError}>{actionError}</Text>}
         {renderOverdue()}
-        {tournament.status === 'active' && roundDays.length > 0 && (
+        {tournament.status === 'active' && paceLive && (
+          <Text style={styles.scheduleHint}>
+            🗓 One table, 11:00 to 18:00 Bucharest time on weekdays, {slotMinutes(tournament.bestOf)} minutes a match.
+            The players choose when they play: both as soon as possible, and a match gets the first free time on the
+            table; a day picked by one of them is asked of the other, who accepts it or suggests another time. The
+            times are flexible: if you're both ready earlier, play when the table's free.
+          </Text>
+        )}
+        {tournament.status === 'active' && !paceLive && roundDays.length > 0 && (
           <Text style={styles.scheduleHint}>
             🗓 One table, 11:00 to 18:00 Bucharest time, {slotMinutes(tournament.bestOf)} minutes a match. Round 1
             starts the weekday after the draw; after that, as soon as a match's two players are known it gets the
@@ -948,12 +1063,6 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
         )}
 
         <Text style={styles.sectionLabel}>Bracket</Text>
-        {editingRound && renderRoundEditor(editingRound.round)}
-        {roundNotice && (
-          <Text style={styles.notice}>
-            {roundLabel(roundNotice.round, totalRounds)}: {roundNotice.text}
-          </Text>
-        )}
         <BracketTree
           nodes={nodes}
           totalRounds={totalRounds}
@@ -968,10 +1077,6 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             const dates = roundDaysShown(roundDates(round), nodes, round);
             return dates ? formatDayRange(dates.startsOn, dates.endsOn) : null;
           }}
-          canEditRound={(round) =>
-            isAdmin && tournament.status === 'active' && !!roundDates(round) && editingRound?.round !== round
-          }
-          onEditRound={openRoundDates}
           canPress={(node) => canManage(node) || (node.status === 'ready' && !node.pending && canRecord(node))}
           onPressMatch={onMatchPress}
           startRound={playing.length > 0 ? Math.min(...playing) : 1}
@@ -1013,6 +1118,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             ? renderCancelled()
             : renderBracket()}
       </ScrollView>
+      {paceAsk && renderPaceSheet(paceAsk)}
       {sheet?.kind === 'propose' && sheetNode?.status === 'ready' && (
         <ProposeTimeSheet
           node={sheetNode}
@@ -1112,6 +1218,7 @@ function createStyles(colors: Colors, dark = false) {
     notice: { color: colors.success, fontSize: 13, fontWeight: '600', marginBottom: spacing.sm },
     cardText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
     cardNote: { color: colors.textMuted, fontSize: 13 },
+    paceLine: { color: colors.text, fontSize: 15, lineHeight: 21 },
     potLine: { color: colors.text, fontSize: 16 },
     potStrong: { color: colors.primary, fontWeight: '800' },
     reschedule: { gap: spacing.sm },

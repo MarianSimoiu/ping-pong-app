@@ -80,8 +80,9 @@ export type PendingMatch = {
   // Per-set scores, from the viewer's perspective, in play order.
   games: { myScore: number; opponentScore: number }[];
   submittedAt: string;
-  // A tournament match's result (0028), which also moves its bracket on.
-  tournament?: { id: string; name: string } | null;
+  // A tournament match's result (0028), which also moves its bracket on: its
+  // round, the tournament's rounds and format (for the next match's time).
+  tournament?: { id: string; name: string; round?: number; totalRounds?: number; bestOf?: number } | null;
   // A challenge match (0031): its format, best of 3 or 5.
   challenge?: { bestOf: number } | null;
 };

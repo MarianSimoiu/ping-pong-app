@@ -100,14 +100,42 @@ export function formatDayRange(start: string, end: string): string {
   return `${sameMonth ? a.split(' ').slice(0, 2).join(' ') : a} – ${b}`;
 }
 
-// The days a player can move their match to: from today up to one day after
-// the day it was planned for (none once that's past: the organizer decides).
-export function proposalDays(plannedOn: string | null, now: Date | number = Date.now()): string[] {
-  const today = clubDay(now);
-  const last = addDays(plannedOn ?? today, 1);
+// How far ahead a player can choose or ask for a time: a week (pace_days,
+// migration 0034).
+export const PACE_DAYS = 7;
+
+// The weekdays from `first` up to a week after it.
+function weekAhead(first: string): string[] {
   const days: string[] = [];
-  for (let d = today; d <= last; d = addDays(d, 1)) days.push(d);
+  for (let d = first; d <= addDays(first, PACE_DAYS); d = addDays(d, 1)) if (!isWeekend(d)) days.push(d);
   return days;
+}
+
+// The days a player can ask to play their match on: weekdays from today up to
+// a week ahead (0034; before it, a day after the planned day at most).
+export function proposalDays(now: Date | number = Date.now()): string[] {
+  return weekAhead(clubDay(now));
+}
+
+// The first day a tournament's matches can be played: the weekday after its
+// kickoff (the draw), or today once it's being played (first_play_day).
+export function firstPlayDay(t: { status: string; kickoffAt: string | null }, now: Date | number = Date.now()): string {
+  return t.status === 'registration' && t.kickoffAt ? nextWeekday(clubDay(t.kickoffAt)) : clubDay(now);
+}
+
+// The days a player can choose to play a match on (check_pace_time): from the
+// first day of play up to a week after it, weekdays, with a start time at
+// least a quarter of an hour ahead.
+export function paceDays(first: string, bestOf: number, now: number = Date.now()): string[] {
+  return pickableDays(weekAhead(first), bestOf, now + PACE_MARGIN_MS);
+}
+// A time chosen has to be this far ahead (the pickers' "now" is moved on by it).
+export const PACE_MARGIN_MS = 10 * 60_000;
+
+// "Today", "Tomorrow", "Day after tomorrow", else "Mon 16 Nov": the days to
+// choose from.
+export function paceDayLabel(day: string, now: Date | number = Date.now()): string {
+  return day === addDays(clubDay(now), 2) ? 'Day after tomorrow' : dayLabel(day, now);
 }
 
 // The days an admin can move a match to from the app.

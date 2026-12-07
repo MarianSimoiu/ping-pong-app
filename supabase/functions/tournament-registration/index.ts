@@ -10,9 +10,12 @@ import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { caller } from '../_shared/caller.ts';
 import { afterResponse } from '../_shared/notify.ts';
 import { announceRegistration } from '../_shared/registration.ts';
+import { parsePace } from '../_shared/schedule.ts';
 import { errorMessage, isRuleError } from '../_shared/tournaments.ts';
 
-type Body = { tournamentId?: string; action?: 'register' | 'withdraw' };
+// With a registration, `pace`: when they'd like to play their first match
+// (migration 0034): { at } a time, or { at: null } as soon as possible.
+type Body = { tournamentId?: string; action?: 'register' | 'withdraw'; pace?: unknown };
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -22,10 +25,18 @@ Deno.serve(async (req) => {
     const who = await caller(req);
     if (who instanceof Response) return who;
 
-    const { tournamentId, action } = (await req.json()) as Body;
+    const { tournamentId, action, pace: rawPace } = (await req.json()) as Body;
     if (!tournamentId) return jsonResponse({ error: 'tournamentId is required' }, 400);
     if (action !== 'register' && action !== 'withdraw') {
       return jsonResponse({ error: 'action must be register or withdraw' }, 400);
+    }
+
+    const pace = parsePace(rawPace);
+    if (pace === 'bad') return jsonResponse({ error: 'Pick a day and a time' }, 400);
+    // A time that can't be asked for is refused before joining.
+    if (action === 'register' && pace?.at) {
+      const { error: timeError } = await who.admin.rpc('check_pace_time', { p_tournament: tournamentId, p_at: pace.at });
+      if (timeError) return jsonResponse({ error: timeError.message }, isRuleError(timeError) ? 400 : 500);
     }
 
     const { error } = await who.admin.rpc(
@@ -33,6 +44,15 @@ Deno.serve(async (req) => {
       { p_tournament: tournamentId, p_player: who.playerId },
     );
     if (error) return jsonResponse({ error: error.message }, isRuleError(error) ? 400 : 500);
+    if (action === 'register' && pace) {
+      const { error: paceError } = await who.admin.rpc('set_tournament_pace', {
+        p_tournament: tournamentId,
+        p_player: who.playerId,
+        p_round: null,
+        p_at: pace.at,
+      });
+      if (paceError) return jsonResponse({ error: paceError.message }, isRuleError(paceError) ? 400 : 500);
+    }
 
     if (action === 'register') await afterResponse(announceRegistration(who.admin, tournamentId, who.playerId));
     return jsonResponse({ registered: action === 'register' });

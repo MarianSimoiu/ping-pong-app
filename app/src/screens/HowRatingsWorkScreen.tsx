@@ -257,13 +257,20 @@ export function HowRatingsWorkScreen() {
           <P>
             Matches are lined up back to back on the one table, from 11:00 to 18:00 (Bucharest time)
             on weekdays: 20 minutes each at best of 3 (15 at best of 1, 25 at best of 5, 30 at best
-            of 7). Round 1 starts the weekday after the draw. After that, as soon as both players of a
-            match are known, it gets the <B>first free time</B> on the table: the same day if there's
-            room, so winners can play on straight away. (When the organizer sets a round's days, its
-            matches stay on those days.) The time is flexible: if you and your opponent are both ready
-            earlier, go to the table and play if it's free. You can also propose another time, from
-            today up to a day after the planned one, and it moves once your opponent accepts. A match
-            not played on its day is the organizer's to decide: a result, a new time or a walkover.
+            of 7). <B>You choose when you play</B> each match: when you register (for your first
+            match), and when you record or confirm a result that takes you on (the winner, and a
+            semifinal's loser for third place). As soon as possible, or a day and time up to a week
+            ahead; don't choose and it's as soon as possible.
+          </P>
+          <P>
+            If you both want to play as soon as possible, the match gets the <B>first free time</B> on
+            the table: from the weekday after the draw, then the same day if there's room, so winners
+            can play on straight away. If one of you picks a day, nobody is made to play sooner than
+            they want: that time is asked of the other, who accepts it or suggests another, until one
+            of you accepts. The time is flexible: if you're both ready earlier, go to the table and
+            play if it's free. You can still ask to move a match, up to a week ahead; it moves once
+            your opponent accepts. A match not played on its day is the organizer's to decide: a
+            result, a new time or a walkover.
           </P>
           <P>
             Tournament matches change your skill rating like any other match (a walkover doesn't).

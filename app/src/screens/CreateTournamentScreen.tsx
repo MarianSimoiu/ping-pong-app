@@ -103,6 +103,11 @@ export function CreateTournamentScreen({ navigation }: TournamentsStackScreenPro
             Pot 3, top seeds get any byes. Everyone is notified of their first opponent.
           </Text>
           <Text style={styles.how}>
+            • The players set the pace: each chooses when to play their matches, as soon as possible
+            or a day and time up to a week ahead. The first matches are from the weekday after
+            kickoff.
+          </Text>
+          <Text style={styles.how}>
             • It needs at least 4 players. You can start it early, move the kickoff, or cancel it
             from the tournament page.
           </Text>

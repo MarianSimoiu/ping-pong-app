@@ -1,7 +1,12 @@
 // Edge Function: match-schedule
 //
-// When tournament matches are played (migration 0018). The two players of a
-// match:
+// When tournament matches are played (migrations 0018 and 0034). A player in
+// a tournament:
+//   pace      { tournamentId, round, at }   when they'd like to play their
+//                                           match in `round` (null: their first
+//                                           one, before the draw): `at`, or as
+//                                           soon as possible (null)
+// The two players of a match:
 //   propose   { tournamentMatchId, at }    another time (11:00-18:00 club time,
 //                                           from today up to a day after the
 //                                           planned day); the other is asked
@@ -17,7 +22,7 @@
 
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { caller } from '../_shared/caller.ts';
-import { matchTimeDeclined, matchTimeProposed, walkoverGiven } from '../_shared/messages.ts';
+import { matchTimeDeclined, matchTimeProposed, matchTimeRequested, walkoverGiven } from '../_shared/messages.ts';
 import { afterResponse, notifyEach, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
@@ -41,6 +46,19 @@ Deno.serve(async (req) => {
     const a = parsed.value;
     if ((ADMIN_ACTIONS as readonly string[]).includes(a.action) && !isAdmin) {
       return jsonResponse({ error: 'Only admins can do that' }, 403);
+    }
+
+    if (a.action === 'pace') {
+      const { error } = await admin.rpc('set_tournament_pace', {
+        p_tournament: a.tournamentId,
+        p_player: playerId,
+        p_round: a.round,
+        p_at: a.at,
+      });
+      if (error) return refused(error);
+      // It may have given their match a time, or asked the other player for one.
+      await afterResponse(announceSchedules(admin, a.tournamentId));
+      return jsonResponse({ at: a.at });
     }
 
     if (a.action === 'dates') {
@@ -78,9 +96,11 @@ Deno.serve(async (req) => {
       case 'propose': {
         const { error } = await admin.rpc('propose_match_time', { p_match: m.id, p_player: playerId, p_at: a.at });
         if (error) return refused(error);
-        await afterResponse(
-          notifyPlayers(admin, [other], matchTimeProposed({ ...about, proposer: nameOf(playerId), at: a.at })),
-        );
+        // No time yet (0034): a time asked for, to accept or answer with another.
+        const message = m.scheduled_at
+          ? matchTimeProposed({ ...about, proposer: nameOf(playerId), at: a.at })
+          : matchTimeRequested({ ...about, asker: nameOf(playerId), at: a.at });
+        await afterResponse(notifyPlayers(admin, [other], message));
         return jsonResponse({ proposedAt: a.at });
       }
       case 'accept':
@@ -99,7 +119,10 @@ Deno.serve(async (req) => {
         });
         if (error) return refused(error);
         if (outcome === 'accepted') {
-          await afterResponse(announceSchedules(admin, m.tournament_id, { skip: playerId, moved: true }));
+          await afterResponse(announceSchedules(admin, m.tournament_id, { skip: playerId, moved: !!m.scheduled_at }));
+        } else if (outcome === 'withdrawn' && !m.scheduled_at) {
+          // Taking back an ask on a match with no time: as soon as possible.
+          await afterResponse(announceSchedules(admin, m.tournament_id));
         } else if (outcome === 'declined' && m.proposed_by) {
           await afterResponse(
             notifyPlayers(
