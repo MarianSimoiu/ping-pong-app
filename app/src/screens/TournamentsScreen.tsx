@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { TrophyBadge } from '@/components/TournamentArt';
+import { artTheme, TrophyBadge } from '@/components/TournamentArt';
 import { useAuth } from '@/context/AuthContext';
 import { shortTimeLeft, useNow } from '@/lib/countdown';
 import { fetchIsAdmin } from '@/lib/players';
@@ -149,7 +149,7 @@ export function TournamentsScreen({ navigation }: TournamentsStackScreenProps<'T
               >
                 {cup && (
                   <View style={styles.cup}>
-                    <TrophyBadge size={44} />
+                    <TrophyBadge size={44} theme={artTheme(item.kickoffAt ?? item.createdAt)} />
                   </View>
                 )}
                 <View style={{ flex: 1 }}>
