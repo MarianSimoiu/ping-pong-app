@@ -3,7 +3,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { SegmentedTabs } from '@/components/SegmentedTabs';
-import { inscription, Medal, TrophyBadge } from '@/components/TournamentArt';
+import { artTheme, Medal, rimInscription, TrophyBadge } from '@/components/TournamentArt';
 import { useBadge, useBadges } from '@/context/BadgesContext';
 import { fetchTrophies, setTitle, type Honour, type Trophies } from '@/lib/achievements';
 import { showAlert } from '@/lib/platformAlert';
@@ -232,9 +232,9 @@ function TrophiesTab({ isMe, honours, leader }: { isMe: boolean; honours: Honour
           >
             <View style={styles.tileArt}>
               {h.place === 1 ? (
-                <TrophyBadge size={60} />
+                <TrophyBadge size={60} theme={artTheme(h.startedAt)} />
               ) : (
-                <Medal place={h.place} size={58} text={inscription(h.tournamentName, h.at)} />
+                <Medal place={h.place} size={58} text={rimInscription(h.tournamentName, h.at)} theme={artTheme(h.startedAt)} />
               )}
             </View>
             <Text style={styles.tileName} numberOfLines={2}>

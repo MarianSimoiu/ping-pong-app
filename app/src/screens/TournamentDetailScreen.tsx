@@ -9,7 +9,17 @@ import { DateTimeField } from '@/components/DateTimeField';
 import { ManageMatchSheet, ProposeTimeSheet } from '@/components/MatchSheets';
 import { PlayerName } from '@/components/PlayerLink';
 import { PotRules, PotsList, withYou } from '@/components/PotsList';
-import { inscription, Medal, MedalBadge, Sunburst, Trophy, TrophyBadge } from '@/components/TournamentArt';
+import {
+  artTheme,
+  burstColor,
+  inscription,
+  Medal,
+  MedalBadge,
+  rimInscription,
+  Sunburst,
+  Trophy,
+  TrophyBadge,
+} from '@/components/TournamentArt';
 import { useAuth } from '@/context/AuthContext';
 import { useBadges } from '@/context/BadgesContext';
 import { pickChampionLine } from '@/lib/commentary';
@@ -240,8 +250,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
 
   const { tournament, participants, nodes, nameById, totalRounds, rounds: roundDays, table } = detail;
   // "AUTUMN OPEN 2026" on its trophy and medals: the year it ended, or (before
-  // that) the year of its kickoff.
-  const lettering = inscription(tournament.name, tournament.endedAt ?? tournament.kickoffAt ?? tournament.createdAt);
+  // that) the year of its kickoff. Their look goes by the month it kicks off.
+  const letteredAt = tournament.endedAt ?? tournament.kickoffAt ?? tournament.createdAt;
+  const lettering = inscription(tournament.name, letteredAt);
+  const rim = rimInscription(tournament.name, letteredAt);
+  const theme = artTheme(tournament.kickoffAt ?? tournament.createdAt);
   const count = participants.length;
   const meId = me?.id ?? null;
   const myEntry = meId ? participants.find((p) => p.playerId === meId) : undefined;
@@ -827,27 +840,27 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
   // set out like a podium.
   function renderPrizes() {
     return (
-      <View style={[styles.hero2, styles.prizes]}>
+      <View style={[styles.hero2, theme === 'winter' && styles.hero2Winter, styles.prizes]}>
         <View style={styles.prizesBurst} pointerEvents="none">
-          <Sunburst size={340} color={scheme === 'dark' ? '#3A2A1C' : '#FCE6C3'} />
+          <Sunburst size={340} color={burstColor(theme, scheme === 'dark')} />
         </View>
         <Text style={[styles.heroKicker, styles.prizesKicker]}>Up for grabs</Text>
         <View style={styles.prizeRow}>
           <View style={styles.prizeSide}>
             <View style={styles.prizeArt}>
-              <Medal place={2} size={62} text={lettering} label={`The ${tournament.name} silver medal`} />
+              <Medal place={2} size={62} text={rim} theme={theme} label={`The ${tournament.name} silver medal`} />
             </View>
             <Text style={styles.prizeLabel}>Runner-up</Text>
           </View>
           <View style={styles.prizeMain}>
             <View style={styles.prizeArt}>
-              <Trophy size={124} text={lettering} label={`The ${tournament.name} trophy`} />
+              <Trophy size={124} text={lettering} theme={theme} label={`The ${tournament.name} trophy`} />
             </View>
             <Text style={[styles.prizeLabel, styles.prizeLabelMain]}>Champion</Text>
           </View>
           <View style={styles.prizeSide}>
             <View style={styles.prizeArt}>
-              <Medal place={3} size={62} text={lettering} label={`The ${tournament.name} bronze medal`} />
+              <Medal place={3} size={62} text={rim} theme={theme} label={`The ${tournament.name} bronze medal`} />
             </View>
             <Text style={styles.prizeLabel}>
               {nodes.some((n) => isThirdPlace(n, totalRounds)) ? 'Third place' : 'Both semifinal losers'}
@@ -884,11 +897,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
       ));
     return (
       <>
-        <View style={styles.hero2}>
+        <View style={[styles.hero2, theme === 'winter' && styles.hero2Winter]}>
           <View style={styles.heroBurst} pointerEvents="none">
-            <Sunburst size={400} color={scheme === 'dark' ? '#3A2A1C' : '#FCE6C3'} />
+            <Sunburst size={400} color={burstColor(theme, scheme === 'dark')} />
           </View>
-          <Trophy size={170} text={lettering} label={`The ${tournament.name} trophy`} />
+          <Trophy size={170} text={lettering} theme={theme} label={`The ${tournament.name} trophy`} />
           <Text style={styles.heroKicker}>Champion</Text>
           <Text style={styles.heroName}>{names([final.winnerId])}</Text>
           {championLine && <Text style={styles.heroLine}>{championLine}</Text>}
@@ -898,7 +911,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           {places.map((p, i) => (
             <View key={p.place} style={[styles.podiumRow, i > 0 && styles.podiumDivider]}>
               <View style={styles.podiumArt}>
-                {p.place === 1 ? <TrophyBadge size={30} /> : <MedalBadge place={p.place} size={28} />}
+                {p.place === 1 ? (
+                  <TrophyBadge size={30} theme={theme} />
+                ) : (
+                  <MedalBadge place={p.place} size={28} theme={theme} />
+                )}
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.podiumPlace}>{p.label}</Text>
@@ -1142,6 +1159,11 @@ function createStyles(colors: Colors, dark = false) {
       alignItems: 'center',
       overflow: 'hidden',
       marginBottom: spacing.xs,
+    },
+    // A winter tournament's (TournamentArt's artTheme): cool instead of warm.
+    hero2Winter: {
+      backgroundColor: dark ? '#18212B' : '#F5F9FF',
+      borderColor: dark ? '#34506B' : '#B7D3EE',
     },
     heroBurst: { position: 'absolute', top: -96, left: '50%', marginLeft: -200 },
     heroKicker: {

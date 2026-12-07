@@ -715,7 +715,7 @@ const DEMO_PROGRESS: Record<string, Record<string, { progress: number; earnedAt:
   p4: { unlucky: { progress: 1, earnedAt: daysAgo(26) } },
   p5: { unlucky: { progress: 1, earnedAt: daysAgo(26) } },
 };
-const AUTUMN = { tournamentId: 'demo-t0', tournamentName: 'Autumn Open', at: daysAgo(25) };
+const AUTUMN = { tournamentId: 'demo-t0', tournamentName: 'Autumn Open', at: daysAgo(25), startedAt: daysAgo(30) };
 // The Autumn Open's podium: Ana won the final against Ben; Cris beat Dana for third place.
 const DEMO_HONOURS: Record<string, 1 | 2 | 3> = { p2: 1, p3: 2, p4: 3 };
 const DEMO_TITLES: Record<string, string> = { p2: 'unkillable_demon_king', p3: 'finalist' };
