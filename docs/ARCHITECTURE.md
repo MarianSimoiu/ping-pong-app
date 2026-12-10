@@ -360,7 +360,10 @@ until a tournament is over, its page opens with what's up for grabs (the
 trophy between the two medals) and its row in the Tournaments list carries the
 trophy. Once it's over, the page shows the champion with the trophy, then the
 podium; the list row, who won it and when; and each player's Trophies tab,
-what they won.
+what they won. The Tournaments list has two areas (`TournamentsScreen`):
+active tournaments (open for registration, soonest kickoff first, then those
+being played) and past ones (completed or cancelled, the last to end first),
+each saying so when it's empty.
 
 ### Push notifications
 
