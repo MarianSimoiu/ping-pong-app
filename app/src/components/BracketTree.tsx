@@ -63,6 +63,9 @@ export type BracketTreeProps = {
   onEditRound?: (round: number) => void;
   // Whether the signed-in player can open a match (to record or manage it).
   canPress: (node: TournamentNode) => boolean;
+  // Who sees a time asked for and not agreed yet (0035): the organizer and the
+  // two players. Nobody, when not given.
+  canSeeAsk?: (node: TournamentNode) => boolean;
   onPressMatch: (node: TournamentNode) => void;
   // The round to show first: the one being played.
   startRound: number;
@@ -569,6 +572,7 @@ function MatchBox({
   nameOf,
   avatarOf,
   canPress,
+  canSeeAsk,
   onPressMatch,
   styles,
   width,
@@ -580,7 +584,10 @@ function MatchBox({
   const score = winningScore(node);
   const time = ready && node.scheduledAt ? formatMatchTime(node.scheduledAt, now) : null;
   // No time yet (0034): the time one of them asked for, until the other accepts.
-  const asked = ready && !node.scheduledAt && node.proposedAt ? formatMatchTime(node.proposedAt, now) : null;
+  const asked =
+    ready && !node.scheduledAt && node.proposedAt && canSeeAsk?.(node)
+      ? formatMatchTime(node.proposedAt, now)
+      : null;
   const pressable = canPress(node);
   const fallback = node.status === 'pending' ? 'TBD' : 'Bye';
   const nameA = nameOf(node.playerA, fallback);

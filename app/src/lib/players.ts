@@ -1,4 +1,4 @@
-import { demoMyProfile, demoSetName } from '@/lib/demo';
+import { demoIsAdmin, demoMyProfile, demoSetName } from '@/lib/demo';
 import { DEMO } from '@/lib/env';
 import { supabase } from '@/lib/supabase';
 import type { PlayerWithRating } from '@/lib/types';
@@ -48,7 +48,7 @@ export async function updateMyName(userId: string, name: string): Promise<string
 // Whether the signed-in user is an admin (the admins table). Only admins can
 // create tournaments; the create-tournament Edge Function enforces it.
 export async function fetchIsAdmin(userId: string): Promise<boolean> {
-  if (DEMO) return true;
+  if (DEMO) return demoIsAdmin();
   const { data, error } = await supabase
     .from('admins')
     .select('player_id, players!inner(user_id)')

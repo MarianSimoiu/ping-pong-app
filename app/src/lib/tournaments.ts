@@ -52,6 +52,9 @@ export type TournamentNode = {
   proposedAt: string | null; // another time one player asked for, until the other answers
   proposedBy: string | null;
   walkover: boolean; // won without playing (the organizer's call)
+  // How its time was set (0035): both as soon as possible, agreed by the two,
+  // or by the organizer; null before that, or without a time.
+  timeSource: TimeSource | null;
   // The points of each game once it's played, side A's first (none for a
   // walkover or a bye).
   games: GameScore[];
@@ -61,6 +64,7 @@ export type TournamentNode = {
 };
 
 export type GameScore = { a: number; b: number };
+export type TimeSource = 'asap' | 'agreed' | 'organizer';
 export type PendingResult = { matchId: string; by: string; games: GameScore[] };
 
 // The last round's first match is the final; its second is for third place,
@@ -137,8 +141,26 @@ export async function tournamentPaceLive(): Promise<boolean> {
 // soon as possible (null).
 export type Pace = { at: string | null };
 // What a player chose for their match in `round` (0: their first match, chosen
-// when joining), until that match gets a time or a time is asked for.
+// when joining). Kept once the match gets a time (0035): everyone can see it.
 export type TournamentPace = { playerId: string; round: number; at: string | null };
+
+// A player's approach for their match in `round` (0035): their choice for it,
+// or for their first match the one from when they joined. `chosen` false: they
+// didn't say, so as soon as possible.
+export function approachOf(
+  paces: TournamentPace[],
+  nodes: TournamentNode[],
+  playerId: string,
+  round: number,
+): { at: string | null; chosen: boolean } {
+  const own = paces.find((p) => p.playerId === playerId && p.round === round);
+  if (own) return { at: own.at, chosen: true };
+  const played = nodes.some(
+    (n) => n.status === 'completed' && n.playerA && n.playerB && (n.playerA === playerId || n.playerB === playerId),
+  );
+  const first = !played ? paces.find((p) => p.playerId === playerId && p.round === 0) : undefined;
+  return first ? { at: first.at, chosen: true } : { at: null, chosen: false };
+}
 
 // Whether a player still has a match after one in `round`: the winner, until
 // the final; a semifinal's loser plays for third place.
@@ -258,6 +280,7 @@ const mapNode = (n: any, played?: PlayedMatch, pending?: PlayedMatch): Tournamen
   proposedAt: n.proposed_at ?? null,
   proposedBy: n.proposed_by ?? null,
   walkover: !!n.walkover,
+  timeSource: n.time_source ?? null,
   games: gamesOf(n, played),
   pending:
     n.pending_match_id && pending
@@ -267,7 +290,7 @@ const mapNode = (n: any, played?: PlayedMatch, pending?: PlayedMatch): Tournamen
 
 export async function fetchTournamentDetail(id: string): Promise<TournamentDetail> {
   if (DEMO) return demo.demoTournamentDetail(id);
-  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes, paceRes] = await Promise.all([
+  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes, paceRes, sourceRes] = await Promise.all([
     supabase.from('tournaments').select(SUMMARY_COLUMNS).eq('id', id).single(),
     supabase
       .from('tournament_participants')
@@ -308,6 +331,8 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
       .eq('tournament_id', id)
       .in('status', ['confirmed', 'pending']),
     supabase.from('tournament_paces').select('player_id, round, wants_at').eq('tournament_id', id),
+    // How each time was set (0035): on its own, so the page still loads before it's deployed.
+    supabase.from('tournament_matches').select('id, time_source').eq('tournament_id', id),
   ]);
   if (tRes.error) throw tRes.error;
   if (pRes.error) throw pRes.error;
@@ -346,9 +371,12 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
   const playedById = new Map<string, PlayedMatch>(
     gamesRes.error ? [] : (gamesRes.data ?? []).map((m: any) => [m.id, m as PlayedMatch]),
   );
+  const sourceOf = new Map<string, string | null>(
+    sourceRes.error ? [] : (sourceRes.data ?? []).map((r: any) => [r.id, r.time_source ?? null]),
+  );
   const nodes: TournamentNode[] = (nRes.data ?? []).map((n: any) =>
     mapNode(
-      n,
+      { ...n, time_source: sourceOf.get(n.id) ?? null },
       n.match_id ? playedById.get(n.match_id) : undefined,
       n.pending_match_id ? playedById.get(n.pending_match_id) : undefined,
     ),
