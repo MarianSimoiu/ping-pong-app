@@ -1,15 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { MatchScoreForm } from '@/components/MatchScoreForm';
 import { PaceSheet } from '@/components/MatchSheets';
 import { useBadges } from '@/context/BadgesContext';
 import type { RawGameInput } from '@/lib/matches';
@@ -17,10 +10,14 @@ import { showAlert } from '@/lib/platformAlert';
 import { clubDay, paceDays } from '@/lib/schedule';
 import { hasNextMatch, recordTournamentMatch, type Pace } from '@/lib/tournaments';
 import type { TournamentsStackScreenProps } from '@/navigation/types';
-import { radius, spacing, useTheme, type Colors } from '@/theme';
+import { spacing, useTheme, type Colors } from '@/theme';
 
-type GameRow = { a: string; b: string };
-
+// Recording a tournament match the way a normal one is recorded
+// (MatchScoreForm): first the overall score, the games each player won, which
+// has to fit the tournament's format (a best of 5: 3–0, 3–1 or 3–2); then the
+// points of each of those games, one row per game. Your own match shows you
+// first; the organizer recording someone else's sees them as the bracket has
+// them. Either way the server gets them from the bracket's first player's side.
 export function RecordTournamentMatchScreen({
   route,
   navigation,
@@ -29,41 +26,28 @@ export function RecordTournamentMatchScreen({
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { tournamentMatchId, playerAName, playerBName, bestOf, round, totalRounds, mySide, askPace } = route.params;
   const { refresh: refreshBadges } = useBadges();
-  const [rows, setRows] = useState<GameRow[]>([{ a: '', b: '' }]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A result that takes you to another match: when you'd like to play it (0034).
   const [nextAsk, setNextAsk] = useState<{ games: RawGameInput[]; won: boolean } | null>(null);
 
-  function setRow(i: number, key: 'a' | 'b', value: string) {
-    setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, [key]: value } : r)));
-  }
+  const mine = mySide === 'a' || mySide === 'b';
+  const left = mine ? 'You' : playerAName;
+  const right = mine ? (mySide === 'a' ? playerBName : playerAName) : playerBName;
+  const needed = Math.floor(bestOf / 2) + 1;
+  const fits = needed === 1 ? '1–0' : `${needed}–0 to ${needed}–${needed - 1}`;
 
-  function addGame() {
-    if (rows.length < bestOf) setRows((prev) => [...prev, { a: '', b: '' }]);
-  }
+  // The form's left column is you (or the bracket's first player): back to
+  // the bracket's sides for the server.
+  const toBracket = (games: RawGameInput[]): RawGameInput[] =>
+    mySide === 'b' ? games.map((g) => ({ score_a: g.score_b, score_b: g.score_a })) : games;
 
-  async function onSubmit() {
+  async function onSubmit(formGames: RawGameInput[]) {
     setError(null);
-    const games: RawGameInput[] = [];
-    for (const r of rows) {
-      if (r.a === '' && r.b === '') continue;
-      const a = Number(r.a);
-      const b = Number(r.b);
-      if (!Number.isInteger(a) || !Number.isInteger(b)) {
-        setError('Scores must be whole numbers');
-        return;
-      }
-      games.push({ score_a: a, score_b: b });
-    }
-    if (games.length === 0) {
-      setError('Enter at least one game');
-      return;
-    }
-    if (askPace && mySide && round && totalRounds) {
-      const aGames = games.filter((g) => g.score_a > g.score_b).length;
-      const aWon = games.length === 1 ? games[0].score_a > games[0].score_b : aGames > games.length - aGames;
-      const won = (mySide === 'a') === aWon;
+    const games = toBracket(formGames);
+    if (askPace && mine && round && totalRounds) {
+      const leftWins = formGames.filter((g) => g.score_a > g.score_b).length;
+      const won = leftWins > formGames.length - leftWins;
       if (hasNextMatch(won, round, totalRounds)) {
         setNextAsk({ games, won });
         return;
@@ -96,60 +80,30 @@ export function RecordTournamentMatchScreen({
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.matchup}>
           <Text style={styles.side} numberOfLines={1}>
-            {playerAName}
+            {left}
           </Text>
           <Text style={styles.vs}>vs</Text>
           <Text style={styles.side} numberOfLines={1}>
-            {playerBName}
+            {right}
           </Text>
         </View>
-        <Text style={styles.hint}>Best of {bestOf} · scores as {playerAName} · {playerBName}</Text>
+        <Text style={styles.format}>Best of {bestOf}</Text>
 
-        {rows.map((r, i) => (
-          <View key={i} style={styles.gameRow}>
-            <Text style={styles.gameNo}>{i + 1}</Text>
-            <TextInput
-              style={styles.scoreInput}
-              keyboardType="number-pad"
-              placeholder="11"
-              placeholderTextColor={colors.textMuted}
-              value={r.a}
-              onChangeText={(v) => setRow(i, 'a', v)}
-            />
-            <Text style={styles.dash}>–</Text>
-            <TextInput
-              style={styles.scoreInput}
-              keyboardType="number-pad"
-              placeholder="7"
-              placeholderTextColor={colors.textMuted}
-              value={r.b}
-              onChangeText={(v) => setRow(i, 'b', v)}
-            />
-          </View>
-        ))}
-
-        {rows.length < bestOf && (
-          <Pressable onPress={addGame}>
-            <Text style={styles.addGame}>+ Add game</Text>
-          </Pressable>
-        )}
-
-        {error && <Text style={styles.error}>{error}</Text>}
-
-        <Pressable
-          style={[styles.button, submitting && { opacity: 0.6 }]}
-          onPress={onSubmit}
-          disabled={submitting}
-        >
-          {submitting ? (
-            <ActivityIndicator color={colors.primaryText} />
-          ) : (
-            <Text style={styles.buttonText}>Record result</Text>
-          )}
-        </Pressable>
+        <MatchScoreForm
+          firstStep={1}
+          sideA={left}
+          sideB={right}
+          winnerA={mine ? 'You won' : `${left} won`}
+          bestOf={bestOf}
+          hint={`Best of ${bestOf}: the first to win ${needed} ${needed === 1 ? 'game' : 'games'} takes the match. How many games did ${mine ? 'each of you' : 'each of them'} win? ${fits}.`}
+          submitting={submitting}
+          submitError={error}
+          onSubmit={onSubmit}
+          submitLabel="Record result"
+        />
       </ScrollView>
       {nextAsk && (
         <PaceSheet
@@ -178,37 +132,6 @@ function createStyles(colors: Colors) {
     matchup: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: spacing.md },
     side: { color: colors.text, fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
     vs: { color: colors.textMuted, marginHorizontal: spacing.sm },
-    hint: {
-      color: colors.textMuted,
-      fontSize: 13,
-      textAlign: 'center',
-      marginTop: spacing.sm,
-      marginBottom: spacing.lg,
-    },
-    gameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm },
-    gameNo: { color: colors.textMuted, width: 24, fontSize: 14 },
-    scoreInput: {
-      backgroundColor: colors.surfaceAlt,
-      borderRadius: radius.sm,
-      paddingVertical: spacing.sm,
-      paddingHorizontal: spacing.md,
-      color: colors.text,
-      fontSize: 18,
-      textAlign: 'center',
-      width: 72,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    dash: { color: colors.textMuted, marginHorizontal: spacing.md, fontSize: 18 },
-    addGame: { color: colors.primary, fontSize: 14, marginTop: spacing.xs, textAlign: 'center' },
-    button: {
-      backgroundColor: colors.primary,
-      borderRadius: radius.md,
-      paddingVertical: spacing.md,
-      alignItems: 'center',
-      marginTop: spacing.xl,
-    },
-    buttonText: { color: colors.primaryText, fontSize: 16, fontWeight: '600' },
-    error: { color: colors.danger, marginTop: spacing.md, fontSize: 14, textAlign: 'center' },
+    format: { color: colors.textMuted, fontSize: 13, textAlign: 'center', marginTop: spacing.xs, marginBottom: spacing.sm },
   });
 }
