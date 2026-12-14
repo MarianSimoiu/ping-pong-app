@@ -171,13 +171,22 @@ type TStore = {
   participants: TournamentParticipant[];
   nodes: TournamentNode[];
   rounds: TournamentRound[]; // the days each round is played, once drawn (before 0034)
-  paces?: TournamentPace[]; // when players would like to play (0034)
+  paces?: (TournamentPace & { used?: boolean })[]; // when players would like to play (0034); kept once used (0035)
 };
 const tournaments: TStore[] = [finishedTournament(), sampleTournament(), openTournament(), lunchLeague()];
 
 // --- profile / leaderboard ---------------------------------------------------
 
 export const demoMyProfile = (): PlayerWithRating => toProfile(byId(DEMO_ME)!);
+// You're an admin in the demo, unless `pingpong.demo.player` is set (to see
+// the app as a player does).
+export function demoIsAdmin(): boolean {
+  try {
+    return globalThis.localStorage?.getItem('pingpong.demo.player') !== '1';
+  } catch {
+    return true;
+  }
+}
 export function demoSetAvatar(uri: string): void {
   byId(DEMO_ME)!.avatarUrl = uri;
 }
@@ -833,7 +842,7 @@ export function demoTournamentDetail(id: string): TournamentDetail {
     totalRounds: t.summary.size ? Math.log2(t.summary.size) : 0,
     rounds: t.rounds.map((r) => ({ ...r })),
     table: demoTable(),
-    paces: (t.paces ?? []).map((p) => ({ ...p })),
+    paces: (t.paces ?? []).map(({ playerId, round, at }) => ({ playerId, round, at })),
     paceLive: true,
   };
 }
@@ -896,8 +905,8 @@ function checkPaceTime(t: TStore, at: string): void {
   }
 }
 
-function keepPace(t: TStore, playerId: string, round: number, at: string | null): void {
-  t.paces = [...(t.paces ?? []).filter((p) => !(p.playerId === playerId && p.round === round)), { playerId, round, at }];
+function keepPace(t: TStore, playerId: string, round: number, at: string | null, used = false): void {
+  t.paces = [...(t.paces ?? []).filter((p) => !(p.playerId === playerId && p.round === round)), { playerId, round, at, used }];
 }
 
 const hasPlayed = (t: TStore, playerId: string) =>
@@ -905,17 +914,21 @@ const hasPlayed = (t: TStore, playerId: string) =>
 
 // Mirrors wanted_time: their choice for that round's match, or (for their
 // first match) the one from when they joined; null: as soon as possible.
+// (Choices already used don't count again: 0035.)
 function wantedTime(t: TStore, playerId: string, round: number): number | null {
   const paces = t.paces ?? [];
   const own = paces.find((p) => p.playerId === playerId && p.round === round);
   const first = !own && !hasPlayed(t, playerId) ? paces.find((p) => p.playerId === playerId && p.round === 0) : undefined;
-  const at = (own ?? first)?.at;
-  return at ? new Date(at).getTime() : null;
+  const pick = own ?? first;
+  return pick && !pick.used && pick.at ? new Date(pick.at).getTime() : null;
 }
 
+// Mirrors use_pace (0035): kept, marked used.
 function usePace(t: TStore, playerId: string, round: number): void {
   const first = !hasPlayed(t, playerId);
-  t.paces = (t.paces ?? []).filter((p) => !(p.playerId === playerId && (p.round === round || (first && p.round === 0))));
+  for (const p of t.paces ?? []) {
+    if (p.playerId === playerId && (p.round === round || (first && p.round === 0))) p.used = true;
+  }
 }
 
 // Mirrors set_tournament_pace.
@@ -1162,7 +1175,13 @@ function scheduleMatches(t: TStore): void {
     const at = firstFreeTime(n.id, len, wish ?? soonest);
     if (at === null) continue;
     if (wish === null || wa === wb) {
-      Object.assign(n, { scheduledAt: new Date(at).toISOString(), plannedOn: clubDay(at), proposedAt: null, proposedBy: null });
+      Object.assign(n, {
+        scheduledAt: new Date(at).toISOString(),
+        plannedOn: clubDay(at),
+        proposedAt: null,
+        proposedBy: null,
+        timeSource: wish === null ? 'asap' : 'agreed',
+      });
     } else {
       const asker = wb === null || (wa !== null && wa >= wb) ? n.playerA : n.playerB;
       Object.assign(n, { proposedAt: new Date(at).toISOString(), proposedBy: asker });
@@ -1222,8 +1241,10 @@ export function demoAnswerMatchTime(id: string, action: 'accept' | 'decline' | '
   if (action === 'decline' && !node.scheduledAt) throw new Error('It has no time yet: suggest another one instead');
   if (action === 'accept') {
     checkTime(t, node, node.proposedAt, false);
-    Object.assign(node, { scheduledAt: node.proposedAt, plannedOn: clubDay(node.proposedAt) });
+    Object.assign(node, { scheduledAt: node.proposedAt, plannedOn: clubDay(node.proposedAt), timeSource: 'agreed' });
   }
+  // Taking back an ask on a match with no time: as soon as possible is your choice now (0035).
+  if (action === 'withdraw' && !node.scheduledAt) keepPace(t, DEMO_ME, node.round, null, true);
   Object.assign(node, { proposedAt: null, proposedBy: null });
   // Taking back an ask on a match with no time: as soon as possible.
   if (!node.scheduledAt) scheduleMatches(t);
@@ -1235,7 +1256,13 @@ export function demoMoveMatch(id: string, at: string): void {
     throw new Error('Only a match waiting to be played can be moved');
   }
   checkTime(t, node, at, true);
-  Object.assign(node, { scheduledAt: new Date(at).toISOString(), plannedOn: clubDay(at), proposedAt: null, proposedBy: null });
+  Object.assign(node, {
+    scheduledAt: new Date(at).toISOString(),
+    plannedOn: clubDay(at),
+    proposedAt: null,
+    proposedBy: null,
+    timeSource: 'organizer',
+  });
 }
 
 export function demoGiveWalkover(id: string, winnerId: string): void {
@@ -1287,6 +1314,7 @@ function buildBracket(ids: string[]): { nodes: TournamentNode[]; size: number } 
         proposedAt: null,
         proposedBy: null,
         walkover: false,
+        timeSource: null,
         games: [],
         pending: null,
       });
@@ -1405,13 +1433,16 @@ function sampleTournament(): TStore {
     plannedOn: yesterday,
     games: [{ a: 11, b: 8 }, { a: 9, b: 11 }, { a: 7, b: 11 }],
   }); // Cris v you
-  Object.assign(node(1, 2), { scheduledAt: at(yesterday, '16:00'), plannedOn: yesterday }); // Ben v Fei: not played
+  // Ben v Fei: both asked for the same time (0035: agreed), not played.
+  Object.assign(node(1, 2), { scheduledAt: at(yesterday, '16:00'), plannedOn: yesterday, timeSource: 'agreed' });
   played(1, 3, 'p5', { walkover: true }); // Dana v Emil
+  // Ana v you: both as soon as possible; Ana asks to move it.
   Object.assign(node(2, 0), {
     scheduledAt: at(tomorrow, '11:00'),
     plannedOn: tomorrow,
     proposedAt: at(tomorrow, '16:00'),
     proposedBy: 'p2',
+    timeSource: 'asap',
   });
   const pots = [1, 1, 2, 2, 3, 3, 4, 4];
   return {
@@ -1442,6 +1473,13 @@ function sampleTournament(): TStore {
       { round: 1, startsOn: yesterday, endsOn: yesterday, fixed: false },
       { round: 2, startsOn: today, endsOn: tomorrow, fixed: false },
       { round: 3, startsOn: nextWeekday(tomorrow), endsOn: nextWeekday(tomorrow), fixed: false },
+    ],
+    // What players chose (0034, kept once used: 0035): Ben and Fei the same
+    // time; Dana another day for her semifinal.
+    paces: [
+      { playerId: 'p3', round: 1, at: at(yesterday, '16:00'), used: true },
+      { playerId: 'p7', round: 1, at: at(yesterday, '16:00'), used: true },
+      { playerId: 'p5', round: 2, at: at(nextWeekday(tomorrow), '14:00') },
     ],
   };
 }

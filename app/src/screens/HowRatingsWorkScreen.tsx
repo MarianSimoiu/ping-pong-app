@@ -273,6 +273,12 @@ export function HowRatingsWorkScreen() {
             result, a new time or a walkover.
           </P>
           <P>
+            Everyone can see what each player chose for their upcoming matches (as soon as possible,
+            or another day) under Upcoming matches on the tournament page, and you see your
+            opponent's on your match card. The organizer also sees whether the two of you agreed on
+            your time.
+          </P>
+          <P>
             Tournament matches change your skill rating like any other match (a walkover doesn't).
             One player records the result and <B>the other confirms it</B>; only then does it count
             and the winner go on. If they decline, the match is still to be recorded. A result the

@@ -168,6 +168,18 @@ The app asks with `PaceSheet` (`components/MatchSheets.tsx`) on the
 tournament page, the record screen and Home's results to confirm, and hides
 it until the server has `tournament_paces` (`paceLive`).
 
+Since `0035_pace_visibility.sql` a choice is kept once its match gets a time
+or an ask (`used_at`; `wanted_time` skips used ones), so the tournament page
+shows every player's approach for their matches (`approachOf`): as soon as
+possible, or another day. Everyone sees it in **Upcoming matches** and, for
+their opponent, on their own match card and Up next card (the day only); the
+organizer also sees the time, and each match's state: agreed by both, both as
+soon as possible, set by the organizer (`tournament_matches.time_source`), or
+a time asked for that's waiting for an answer. A time asked for and not agreed
+yet shows on the bracket only to the organizer and the two players.
+(`tournament_paces` and the asks stay readable to signed-in players at the
+database: it's the app that keeps the agreements to the organizer.)
+
 **When matches are played** (`0018_match_schedule.sql`; since 0034 the
 players choose, above). At the draw,
 `tournament_rounds` gives each round a day (one per weekday from the next

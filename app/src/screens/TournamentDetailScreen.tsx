@@ -30,11 +30,13 @@ import { confirmMatch } from '@/lib/matches';
 import { confirmAction, showAlert } from '@/lib/platformAlert';
 import { fetchIsAdmin, fetchMyProfile } from '@/lib/players';
 import {
+  clubDay,
   firstPlayDay,
   formatDay,
   formatDayRange,
   formatMatchTime,
   isOverdue,
+  paceDayLabel,
   paceDays,
   pickableDays,
   proposalDays,
@@ -42,6 +44,7 @@ import {
 } from '@/lib/schedule';
 import {
   answerMatchTime,
+  approachOf,
   cancelTournament,
   fetchTournamentDetail,
   finalOf,
@@ -387,6 +390,22 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     return own ?? first ?? null;
   }
   const wishText = (p: Pace | null) => (p?.at ? formatMatchTime(p.at, clock) : 'as soon as possible');
+
+  // A player's approach for their match `n` (0035): what they chose, as
+  // everyone sees it (as soon as possible, or another day: the organizer
+  // also sees the time). Null when it isn't known: a time set before choices
+  // were kept.
+  function approachLabel(n: TournamentNode, playerId: string): string | null {
+    const a = approachOf(paces, nodes, playerId, n.round);
+    let at = a.at;
+    if (!a.chosen) {
+      // An ask they made says they picked a day; a time from before: unknown.
+      if (n.proposedBy === playerId && n.proposedAt && !n.scheduledAt) at = n.proposedAt;
+      else if (n.status === 'ready' && n.scheduledAt && n.timeSource === null) return null;
+    }
+    if (!at) return 'as soon as possible';
+    return `another day, ${isAdmin ? formatMatchTime(at, clock) : paceDayLabel(clubDay(at), clock)}`;
+  }
   const choosePace = (ask: Exclude<PaceAsk, null>) => {
     setActionError(null);
     setPaceAsk(ask);
@@ -625,6 +644,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           <Text style={styles.versus}>
             vs <PlayerName playerId={path.opponent} name={opponent} />
           </Text>
+          {paceLive && !result && approachLabel(node, path.opponent) && (
+            <Text style={styles.approachLine} testID="opponent-approach">
+              {opponent} wants to play {approachLabel(node, path.opponent)}.
+            </Text>
+          )}
           {result && renderResult(node, result, path.opponent, opponent)}
           {ready && node.scheduledAt && (
             <Text style={[styles.when, overdue && styles.whenOverdue]}>🗓 {formatMatchTime(node.scheduledAt, clock)}</Text>
@@ -746,6 +770,16 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             ? 'It gets its time once they have.'
             : "Your match gets its time as soon as they've played."}
         </Text>
+        {paceLive && path.from && (
+          <Text style={styles.approachLine} testID="their-approaches">
+            {path.from
+              .map((id) => [id, approachLabel(path.node, id)] as const)
+              .filter(([, label]) => label)
+              .map(([id, label]) => `${nameOf(id, '')} wants to play ${label}`)
+              .join('. ')}
+            .
+          </Text>
+        )}
         {paceLive && (
           <>
             <Text style={styles.paceLine} testID="next-match-pace">
@@ -1035,6 +1069,84 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     );
   }
 
+  // The matches still to play (0035): who plays whom, when, and what each
+  // player chose (as soon as possible or another day), for everyone. The
+  // organizer also sees whether the two agreed on their time, how it was set,
+  // and any time asked for that's waiting for an answer.
+  function renderUpcoming() {
+    const upcoming = nodes
+      .filter((n) => n.status !== 'completed' && (n.playerA || n.playerB))
+      .sort(
+        (a, b) =>
+          a.round - b.round ||
+          Number(isThirdPlace(b, totalRounds)) - Number(isThirdPlace(a, totalRounds)) ||
+          a.slot - b.slot,
+      );
+    if (upcoming.length === 0) return null;
+    const who = (id: string | null) =>
+      id ? <PlayerName playerId={id} name={nameOf(id, '?')} style={styles.strong} /> : <Text>TBD</Text>;
+    return (
+      <>
+        <Text style={styles.sectionLabel}>Upcoming matches</Text>
+        <View style={styles.upcoming}>
+          {upcoming.map((n, i) => {
+            const noun = matchNoun(n.round, totalRounds, n.slot);
+            const ready = n.status === 'ready' && !!n.playerA && !!n.playerB;
+            const players = [n.playerA, n.playerB].filter((id): id is string => !!id);
+            const choices = players
+              .map((id) => [id, approachLabel(n, id)] as const)
+              .filter(([, label]) => label);
+            return (
+              <View key={n.id} style={[styles.upRow, i > 0 && styles.upDivider]} testID="upcoming-match">
+                <Text style={styles.upTitle}>
+                  {noun.charAt(0).toUpperCase() + noun.slice(1)}: {who(n.playerA)} v {who(n.playerB)}
+                </Text>
+                {ready && n.scheduledAt && !n.pending && (
+                  <Text style={styles.upTime}>🗓 {formatMatchTime(n.scheduledAt, clock)}</Text>
+                )}
+                {choices.map(([id, label]) => (
+                  <Text key={id} style={styles.upChoice}>
+                    {nameOf(id, '?')}: {label}
+                  </Text>
+                ))}
+                {isAdmin && (
+                  <Text style={styles.upAdmin} testID="upcoming-organizer">
+                    <Text style={styles.upAdminTag}>ORGANIZER ONLY · </Text>
+                    {organizerNote(n)}
+                  </Text>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      </>
+    );
+  }
+
+  // For the organizer: where a match stands on its time.
+  function organizerNote(n: TournamentNode): string {
+    if (n.status !== 'ready' || !n.playerA || !n.playerB) return 'Waiting for the other player to be known.';
+    if (n.pending) return 'Played: a result is waiting to be confirmed.';
+    const asker = n.proposedBy ? nameOf(n.proposedBy, '?') : '';
+    const asked = n.proposedBy ? nameOf(n.proposedBy === n.playerA ? n.playerB : n.playerA, '?') : '';
+    if (!n.scheduledAt) {
+      return n.proposedAt
+        ? `⏳ Not agreed yet: ${asker} asked for ${formatMatchTime(n.proposedAt, clock)}, waiting for ${asked}.`
+        : 'Getting its time.';
+    }
+    const how =
+      n.timeSource === 'agreed'
+        ? '✓ Agreed by both.'
+        : n.timeSource === 'asap'
+          ? '⚡ Both as soon as possible: the first free time.'
+          : n.timeSource === 'organizer'
+            ? 'Set by the organizer.'
+            : 'Has its time.';
+    return n.proposedAt
+      ? `${how} ${asker} asked to move it to ${formatMatchTime(n.proposedAt, clock)}, waiting for ${asked}.`
+      : how;
+  }
+
   function renderBracket() {
     // The rounds being played: the tree opens on the first of them.
     const playing = tournament.status === 'active' ? nodes.filter((n) => n.status === 'ready').map((n) => n.round) : [];
@@ -1062,6 +1174,8 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           </Text>
         )}
 
+        {tournament.status === 'active' && paceLive && renderUpcoming()}
+
         <Text style={styles.sectionLabel}>Bracket</Text>
         <BracketTree
           nodes={nodes}
@@ -1078,6 +1192,8 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             return dates ? formatDayRange(dates.startsOn, dates.endsOn) : null;
           }}
           canPress={(node) => canManage(node) || (node.status === 'ready' && !node.pending && canRecord(node))}
+          // A time asked for and not agreed yet: the organizer and the two players only.
+          canSeeAsk={(node) => isAdmin || (!!meId && (node.playerA === meId || node.playerB === meId))}
           onPressMatch={onMatchPress}
           startRound={playing.length > 0 ? Math.min(...playing) : 1}
         />
@@ -1219,6 +1335,22 @@ function createStyles(colors: Colors, dark = false) {
     cardText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
     cardNote: { color: colors.textMuted, fontSize: 13 },
     paceLine: { color: colors.text, fontSize: 15, lineHeight: 21 },
+    approachLine: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
+    upcoming: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      marginBottom: spacing.md,
+    },
+    upRow: { paddingVertical: spacing.sm + 2, gap: 2 },
+    upDivider: { borderTopWidth: 1, borderTopColor: colors.border },
+    upTitle: { color: colors.text, fontSize: 15, lineHeight: 21 },
+    upTime: { color: colors.text, fontSize: 14, fontWeight: '600' },
+    upChoice: { color: colors.textMuted, fontSize: 13, lineHeight: 18 },
+    upAdmin: { color: colors.text, fontSize: 13, lineHeight: 18, fontWeight: '600', marginTop: 2 },
+    upAdminTag: { color: colors.textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
     potLine: { color: colors.text, fontSize: 16 },
     potStrong: { color: colors.primary, fontWeight: '800' },
     reschedule: { gap: spacing.sm },
