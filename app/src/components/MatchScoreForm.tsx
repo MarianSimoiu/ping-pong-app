@@ -44,11 +44,13 @@ function describeSetScoreError(mySetsStr: string, oppSetsStr: string, bestOf?: n
   return null;
 }
 
-// The score part of recording a match, shared by singles and doubles: the
-// overall score (games won by each side), then each game's points, then
-// Submit. Side A is always the person recording (and their partner), so
-// `onSubmit` gets games with score_a = side A. `bestOf`: a challenge match's
-// format, which the score has to fit.
+// The score part of recording a match, shared by singles, doubles and
+// tournament matches: the overall score (games won by each side), then each
+// game's points, then Submit. Side A is the left column (the person recording
+// and their partner, or a tournament match's first player when the organizer
+// records it), so `onSubmit` gets games with score_a = side A. `bestOf`: the
+// format the score has to fit (a challenge or tournament match).
+// `submitLabel`: the button, "Submit match" unless said.
 export function MatchScoreForm({
   firstStep,
   sideA,
@@ -59,7 +61,9 @@ export function MatchScoreForm({
   submitting,
   submitError,
   onSubmit,
+  submitLabel = 'Submit match',
 }: {
+  submitLabel?: string;
   firstStep: number;
   sideA: string; // column heading, e.g. "You" or "You & Ben"
   sideB: string; // e.g. "Ana" or "Cris & Dana"
@@ -238,7 +242,7 @@ export function MatchScoreForm({
           {submitting ? (
             <ActivityIndicator color={colors.primaryText} />
           ) : (
-            <Text style={styles.buttonText}>Submit match</Text>
+            <Text style={styles.buttonText}>{submitLabel}</Text>
           )}
         </Pressable>
       )}
