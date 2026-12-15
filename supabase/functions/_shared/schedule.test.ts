@@ -3,7 +3,7 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
 import type { PushMessage } from './messages.ts';
-import { announceOverdue, announceSchedules, parsePace, parseScheduleRequest } from './schedule.ts';
+import { ADMIN_ACTIONS, announceOverdue, announceSchedules, parsePace, parseScheduleRequest } from './schedule.ts';
 
 type Row = Record<string, unknown>;
 type Note = { playerId: string; message: PushMessage };
@@ -76,6 +76,20 @@ Deno.test('the app\'s requests: what each action needs', () => {
     error: 'Pick the first and last day',
   });
   assertEquals(parseScheduleRequest({ action: 'nap', tournamentMatchId: 'm1' }).ok, false);
+});
+
+Deno.test('replacing a player (0036): who goes out, who comes in, an admin\'s call', () => {
+  assertEquals(parseScheduleRequest({ action: 'replace', tournamentMatchId: 'm1', outId: ' p2 ', inId: 'p3' }), {
+    ok: true,
+    value: { action: 'replace', matchId: 'm1', outId: 'p2', inId: 'p3' },
+  });
+  assertEquals(parseScheduleRequest({ action: 'replace', tournamentMatchId: 'm1', inId: 'p3' }), { ok: false, error: "Who can't play?" });
+  assertEquals(parseScheduleRequest({ action: 'replace', tournamentMatchId: 'm1', outId: 'p2', inId: '' }), {
+    ok: false,
+    error: 'Who takes their place?',
+  });
+  assertEquals(parseScheduleRequest({ action: 'replace', outId: 'p2', inId: 'p3' }), { ok: false, error: 'tournamentMatchId is required' });
+  assertEquals((ADMIN_ACTIONS as readonly string[]).includes('replace'), true);
 });
 
 Deno.test('choosing when to play (0034): a time, or as soon as possible', () => {

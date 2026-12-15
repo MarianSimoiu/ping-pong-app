@@ -285,6 +285,13 @@ export function HowRatingsWorkScreen() {
             organizer records counts straight away.
           </P>
           <P>
+            If you can't go on (you're ill, say), a player already out of the same tournament can{' '}
+            <B>take your place</B> in your next match, when you both agree: the organizer makes the
+            swap. Every result so far and everyone's rating stay as they are, and the match keeps its
+            time. You finish where you left, as if you'd lost that match; the player who came in goes
+            as far as they get.
+          </P>
+          <P>
             <B>Season points</B> are a separate ranking (the Season points tab), earned only by how
             far you get in a tournament:
           </P>

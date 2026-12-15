@@ -180,6 +180,25 @@ yet shows on the bracket only to the organizer and the two players.
 (`tournament_paces` and the asks stay readable to signed-in players at the
 database: it's the app that keeps the agreements to the organizer.)
 
+**Replacing a player** (`0036_replace_player.sql`): when someone can't go on
+(they're ill, say) and a player already knocked out of the same tournament
+takes their place, the organizer opens their next match on the bracket and
+picks **Replace a player** (also while that match still waits for its other
+player). `replace_tournament_player` puts the new player in the seat, through
+`match-schedule` (`replace`, admins only). Only that match changes: every
+result so far and every rating stays; the match keeps its time (an ask to
+move it by the player going out goes with them, one asked of them is the new
+player's to answer; a match with no time gets one as usual, the opponent's
+wish counting again); a result waiting to be confirmed is dropped, as with a
+walkover. The new player has to be in the tournament with no match left to
+play in it. `tournament_replacements` keeps each seat's first player and who
+has it now (replacing again updates it, putting the first player back
+removes it): the tournament page shows who took whose place, and the season
+points count the player who went out as having lost that match (the
+third-place match as their semifinal); a player who came back in finishes
+where they went out last (`computePlacements`). The new player, their
+opponent and the player going out are told.
+
 **When matches are played** (`0018_match_schedule.sql`; since 0034 the
 players choose, above). At the draw,
 `tournament_rounds` gives each round a day (one per weekday from the next

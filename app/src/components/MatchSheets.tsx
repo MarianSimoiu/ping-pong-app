@@ -21,6 +21,7 @@ import {
   giveWalkover,
   moveTournamentMatch,
   proposeMatchTime,
+  replaceTournamentPlayer,
   scoreLine,
   sideAWon,
   type Pace,
@@ -336,14 +337,18 @@ function PaceOption({
 }
 
 // The organizer's tools for a match waiting to be played: record it, move it
-// to any day, or let one player through without playing (a walkover).
+// to any day, let one player through without playing (a walkover), or give a
+// player's seat to someone already out of the tournament (0036), also while
+// the match still waits for its other player.
 export function ManageMatchSheet({
   node,
   tournamentName,
   bestOf,
   roundName,
+  matchName,
   table,
   nameOf,
+  candidates,
   onRecord,
   onDismiss,
   onDone,
@@ -352,21 +357,28 @@ export function ManageMatchSheet({
   tournamentName: string;
   bestOf: number;
   roundName: string;
+  matchName: string; // one match of the round: "semifinal"
   table: TableTime[];
   nameOf: (id: string | null) => string;
+  // Who could take a seat: the tournament's players with no match left to play.
+  candidates: { id: string; name: string }[];
   onRecord: () => void;
   onDismiss: () => void;
   onDone: () => void;
 }) {
   const styles = useStyles();
   const [now] = useState(() => Date.now());
-  const [mode, setMode] = useState<'menu' | 'move' | 'walkover'>('menu');
+  const [mode, setMode] = useState<'menu' | 'move' | 'walkover' | 'replace'>('menu');
   const [value, setValue] = useState<string | null>(null);
+  const [replaceOut, setReplaceOut] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const a = nameOf(node.playerA);
-  const b = nameOf(node.playerB);
+  const a = node.playerA ? nameOf(node.playerA) : 'TBD';
+  const b = node.playerB ? nameOf(node.playerB) : 'TBD';
   const overdue = isOverdue(node, now);
+  // Both players known: it can be recorded, moved or given as a walkover.
+  const playable = node.status === 'ready' && !!node.playerA && !!node.playerB;
+  const seats = [node.playerA, node.playerB].filter((id): id is string => !!id);
 
   async function act(kind: string, action: () => Promise<void>) {
     setBusy(kind);
@@ -390,9 +402,28 @@ export function ManageMatchSheet({
     if (ok) act('walkover', () => giveWalkover(node.id, winner));
   }
 
+  async function replace(outId: string, inId: string) {
+    const opponent = outId === node.playerA ? node.playerB : node.playerA;
+    const ok = await confirmAction(
+      `${nameOf(inId)} takes ${nameOf(outId)}'s place?`,
+      [
+        `${nameOf(inId)} plays the ${matchName}${opponent ? ` against ${nameOf(opponent)}` : ''}` +
+          (node.scheduledAt ? `, still on ${formatMatchTime(node.scheduledAt, now)}.` : '.'),
+        `${nameOf(outId)} is out of ${tournamentName}. Every result so far and everyone's rating stay as they are.`,
+        node.pending ? 'The result waiting to be confirmed is dropped.' : null,
+        'They are all told.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      'Replace',
+    );
+    if (ok) act(`replace-${inId}`, () => replaceTournamentPlayer(node.id, outId, inId));
+  }
+
   const back = () => {
     setMode('menu');
     setValue(null);
+    setReplaceOut(null);
     setError(null);
   };
   const close = busy ? () => {} : onDismiss;
@@ -451,6 +482,67 @@ export function ManageMatchSheet({
     );
   }
 
+  if (mode === 'replace') {
+    // Who can't play (skipped when only one player is known), then who takes their place.
+    const out = replaceOut ?? (seats.length === 1 ? seats[0] : null);
+    return (
+      <BottomSheet visible onDismiss={close} nativeID="replace-player-sheet">
+        <SheetHeader
+          icon={<Text style={styles.icon}>🔁</Text>}
+          title={out ? `Who takes ${nameOf(out)}'s place?` : "Who can't play?"}
+          subtitle={
+            out
+              ? `A player already out of ${tournamentName} plays the ${matchName} instead${node.scheduledAt ? ', at its time' : ''}. Results so far and ratings don't change.`
+              : `The player who can't go on in ${tournamentName}: someone already out of it takes their place in this match.`
+          }
+        />
+        {!out &&
+          seats.map((id) => (
+            <ActionButton
+              key={id}
+              label={nameOf(id)}
+              onPress={() => {
+                setError(null);
+                setReplaceOut(id);
+              }}
+              variant="outline"
+              disabled={busy !== null}
+            />
+          ))}
+        {out &&
+          (candidates.length === 0 ? (
+            <Text style={styles.note}>Nobody can: everyone else in {tournamentName} still has a match to play.</Text>
+          ) : (
+            <ScrollView style={styles.candidates} contentContainerStyle={styles.candidateList}>
+              {candidates.map((c) => (
+                <ActionButton
+                  key={c.id}
+                  label={c.name}
+                  onPress={() => replace(out, c.id)}
+                  busy={busy === `replace-${c.id}`}
+                  disabled={busy !== null}
+                  variant="outline"
+                />
+              ))}
+            </ScrollView>
+          ))}
+        {error && <Text style={styles.error}>{error}</Text>}
+        <SheetButton
+          label="Back"
+          onPress={
+            out && seats.length > 1
+              ? () => {
+                  setReplaceOut(null);
+                  setError(null);
+                }
+              : back
+          }
+          secondary
+        />
+      </BottomSheet>
+    );
+  }
+
   const when = node.scheduledAt ? formatMatchTime(node.scheduledAt, now) : 'No time yet';
   return (
     <BottomSheet visible onDismiss={close} nativeID="manage-match-sheet">
@@ -475,9 +567,17 @@ export function ManageMatchSheet({
           counts straight away instead.
         </Text>
       )}
-      <ActionButton label="Record result" onPress={onRecord} disabled={busy !== null} />
-      <ActionButton label="Move to another time" onPress={() => setMode('move')} variant="outline" disabled={busy !== null} />
-      <ActionButton label="Give a walkover" onPress={() => setMode('walkover')} variant="outline" disabled={busy !== null} />
+      {!playable && (
+        <Text style={styles.note}>Its other player isn't known yet: it can be recorded once they are.</Text>
+      )}
+      {playable && <ActionButton label="Record result" onPress={onRecord} disabled={busy !== null} />}
+      {playable && (
+        <ActionButton label="Move to another time" onPress={() => setMode('move')} variant="outline" disabled={busy !== null} />
+      )}
+      {playable && (
+        <ActionButton label="Give a walkover" onPress={() => setMode('walkover')} variant="outline" disabled={busy !== null} />
+      )}
+      <ActionButton label="Replace a player" onPress={() => setMode('replace')} variant="outline" disabled={busy !== null} />
       {error && <Text style={styles.error}>{error}</Text>}
       <SheetButton label="Close" onPress={onDismiss} secondary />
     </BottomSheet>
@@ -568,6 +668,8 @@ function createStyles(colors: Colors) {
     optionTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
     optionText: { color: colors.textMuted, fontSize: 13, lineHeight: 18, marginTop: 2 },
     note: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
+    candidates: { maxHeight: 300 },
+    candidateList: { gap: spacing.sm },
     error: { color: colors.danger, fontSize: 14 },
     action: {
       backgroundColor: colors.primary,

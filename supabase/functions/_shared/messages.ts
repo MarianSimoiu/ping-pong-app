@@ -386,6 +386,56 @@ export function walkoverGiven(o: {
       };
 }
 
+// When the organizer gives a player's seat in a match to someone already out
+// of the tournament (migration 0036): to the player coming in, their
+// opponent (once known) and the player going out. `at`: the time the match
+// keeps (none: it gets one, told as usual); `asked`: a time the opponent had
+// asked for, now for the new player to answer (`move`: to move the match).
+export function playerReplaced(o: {
+  tournamentId: string;
+  tournament: string;
+  match: string;
+  replaced: string;
+  replacement: string;
+  opponent: string | null;
+  at: string | null;
+  asked: { at: string; move: boolean } | null;
+}): { replacement: PushMessage; opponent: PushMessage | null; replaced: PushMessage } {
+  const page = { url: tournamentPage(o.tournamentId), tag: `tournament-${o.tournamentId}` };
+  const against = o.opponent ? ` against ${o.opponent}` : '';
+  let next: string;
+  if (o.asked && o.opponent) {
+    next = o.asked.move
+      ? ` It's on ${clubTime(o.at ?? o.asked.at)}; ${o.opponent} asked to move it to ${clubTime(o.asked.at)}: open ${o.tournament} to accept or decline.`
+      : ` ${o.opponent} would like to play on ${clubTime(o.asked.at)}: open ${o.tournament} to accept or suggest another time.`;
+  } else if (o.at) {
+    next = ` It's on ${clubTime(o.at)}. Can't make it? Propose another time.`;
+  } else if (!o.opponent) {
+    next = ' Your opponent is still to be decided.';
+  } else {
+    next = '';
+  }
+  return {
+    replacement: {
+      title: `${o.tournament}: you're back in`,
+      body: `You take ${o.replaced}'s place in the ${o.match}${against}.${next}`,
+      ...page,
+    },
+    opponent: o.opponent
+      ? {
+          title: `${o.tournament}: new opponent`,
+          body: `${o.replaced} can't play your ${o.match}: ${o.replacement} takes their place${o.at ? `, still on ${clubTime(o.at)}` : ''}.`,
+          ...page,
+        }
+      : null,
+    replaced: {
+      title: `${o.tournament}: ${o.replacement} takes your place`,
+      body: `In the ${o.match}${against}. Your results so far stay.`,
+      ...page,
+    },
+  };
+}
+
 // To the registered players when an admin moves the kickoff.
 export function tournamentRescheduled(o: { tournamentId: string; tournament: string }): PushMessage {
   return {

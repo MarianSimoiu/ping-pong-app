@@ -17,12 +17,14 @@
 //   move      { tournamentMatchId, at }    any future time
 //   dates     { tournamentId, round, startsOn, endsOn }   a round's days
 //   walkover  { tournamentMatchId, winnerId }   the winner goes through unplayed
+//   replace   { tournamentMatchId, outId, inId }   a player already out of the
+//                                           tournament takes outId's seat (0036)
 // The database checks every rule (who, when, no clash on the one table) and
 // says why when it refuses. Everyone concerned gets a notification.
 
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { caller } from '../_shared/caller.ts';
-import { matchTimeDeclined, matchTimeProposed, matchTimeRequested, walkoverGiven } from '../_shared/messages.ts';
+import { matchTimeDeclined, matchTimeProposed, matchTimeRequested, playerReplaced, walkoverGiven } from '../_shared/messages.ts';
 import { afterResponse, notifyEach, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
@@ -87,7 +89,7 @@ Deno.serve(async (req) => {
     const { data: people } = await admin
       .from('players')
       .select('id, display_name')
-      .in('id', [m.player_a, m.player_b].filter(Boolean));
+      .in('id', [m.player_a, m.player_b, a.action === 'replace' ? a.inId : null].filter(Boolean));
     const nameOf = (id: string | null) => (people ?? []).find((p) => p.id === id)?.display_name ?? 'your opponent';
     const other = m.player_a === playerId ? m.player_b : m.player_a;
     const about = { tournamentId: m.tournament_id, tournament: t.name, match };
@@ -160,6 +162,35 @@ Deno.serve(async (req) => {
         );
         const seasonPointsAwarded = finished ? await awardSeasonPoints(admin, m.tournament_id) : false;
         return jsonResponse({ finished, seasonPointsAwarded });
+      }
+      case 'replace': {
+        const { error } = await admin.rpc('replace_tournament_player', {
+          p_match: m.id,
+          p_admin: playerId,
+          p_out: a.outId,
+          p_in: a.inId,
+        });
+        if (error) return refused(error);
+        // What the match kept: its time, and a time the opponent had asked for
+        // (now for the new player to answer). A new time or ask is told as usual.
+        const opponent = m.player_a === a.outId ? m.player_b : m.player_a;
+        const asked = m.proposed_at && opponent && m.proposed_by === opponent ? { at: m.proposed_at, move: !!m.scheduled_at } : null;
+        const told = playerReplaced({
+          ...about,
+          replaced: nameOf(a.outId),
+          replacement: nameOf(a.inId),
+          opponent: opponent ? nameOf(opponent) : null,
+          at: m.scheduled_at,
+          asked,
+        });
+        await afterResponse(
+          notifyEach(admin, [
+            { playerId: a.inId, message: told.replacement },
+            ...(opponent && told.opponent ? [{ playerId: opponent, message: told.opponent }] : []),
+            { playerId: a.outId, message: told.replaced },
+          ]).then(() => announceSchedules(admin, m.tournament_id)),
+        );
+        return jsonResponse({ replaced: true });
       }
     }
     return jsonResponse({ error: 'Unknown action' }, 400);

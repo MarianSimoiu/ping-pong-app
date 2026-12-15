@@ -60,12 +60,14 @@ import {
   setTournamentPace,
   sideAWon,
   startTournamentNow,
+  stillPlaying,
   thirdPlaces,
   withdrawFromTournament,
   type Pace,
   type PendingResult,
   type TournamentDetail,
   type TournamentNode,
+  type TournamentReplacement,
 } from '@/lib/tournaments';
 import type { TournamentsStackScreenProps } from '@/navigation/types';
 import { radius, spacing, useTheme, type Colors } from '@/theme';
@@ -95,25 +97,43 @@ function matchNoun(round: number, totalRounds: number, slot = 0): string {
 
 // Where the signed-in player stands in a drawn bracket. A semifinal lost
 // leads to the third-place match (where there is one): 'third' is winning it.
+// 'replaced': someone took their seat (0036). A match still to play comes
+// first: a player out of it can be back in someone's seat.
 type MyPath =
   | { kind: 'play'; node: TournamentNode; opponent: string }
   | { kind: 'wait'; node: TournamentNode; from: [string, string] | null }
   | { kind: 'out'; node: TournamentNode; by: string | null }
+  | { kind: 'replaced'; node: TournamentNode; by: string }
   | { kind: 'third' }
   | { kind: 'won' };
 
-function myPath(nodes: TournamentNode[], meId: string, totalRounds: number): MyPath | null {
+function myPath(
+  nodes: TournamentNode[],
+  meId: string,
+  totalRounds: number,
+  replacements: TournamentReplacement[] = [],
+): MyPath | null {
   const mine = nodes.filter((n) => n.playerA === meId || n.playerB === meId);
-  if (mine.length === 0) return null;
   const other = (n: TournamentNode) => (n.playerA === meId ? n.playerB : n.playerA);
   const third = mine.find((n) => isThirdPlace(n, totalRounds));
-  if (third?.status === 'completed') {
-    return third.winnerId === meId ? { kind: 'third' } : { kind: 'out', node: third, by: other(third) };
-  }
-  const lost = mine.find((n) => n.status === 'completed' && n.winnerId && n.winnerId !== meId);
-  if (lost && !third) return { kind: 'out', node: lost, by: other(lost) };
   const next = mine.filter((n) => n.status !== 'completed').sort((a, b) => a.round - b.round)[0];
-  if (!next) return { kind: 'won' };
+  // The seat they last gave up, and the match they last lost.
+  const swap = replacements
+    .filter((r) => r.playerOut === meId)
+    .map((r) => ({ r, node: nodes.find((n) => n.id === r.matchId) }))
+    .filter((x): x is { r: TournamentReplacement; node: TournamentNode } => !!x.node)
+    .sort((x, y) => y.node.round - x.node.round)[0];
+  if (!next) {
+    if (third?.status === 'completed') {
+      return third.winnerId === meId ? { kind: 'third' } : { kind: 'out', node: third, by: other(third) };
+    }
+    const lost = mine
+      .filter((n) => n.status === 'completed' && n.winnerId && n.winnerId !== meId)
+      .sort((a, b) => b.round - a.round)[0];
+    if (swap && (!lost || swap.node.round >= lost.round)) return { kind: 'replaced', node: swap.node, by: swap.r.playerIn };
+    if (lost) return { kind: 'out', node: lost, by: other(lost) };
+    return mine.length > 0 ? { kind: 'won' } : null;
+  }
   const isA = next.playerA === meId;
   const opponent = isA ? next.playerB : next.playerA;
   if (opponent) return { kind: 'play', node: next, opponent };
@@ -270,7 +290,8 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     );
   }
 
-  const { tournament, participants, nodes, nameById, totalRounds, rounds: roundDays, table, paces, paceLive } = detail;
+  const { tournament, participants, nodes, nameById, totalRounds, rounds: roundDays, table, paces, paceLive, replacements } =
+    detail;
   // "AUTUMN OPEN 2026" on its trophy and medals: the year it ended, or (before
   // that) the year of its kickoff. Their look goes by the month it kicks off.
   const letteredAt = tournament.endedAt ?? tournament.kickoffAt ?? tournament.createdAt;
@@ -365,9 +386,17 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
   // server allows).
   const canRecord = (node: TournamentNode) =>
     !!meId && (node.playerA === meId || node.playerB === meId || tournament.createdBy === meId || isAdmin);
-  // Admins can also move a match waiting to be played or give a walkover.
+  // Admins can also move a match waiting to be played, give a walkover, or
+  // give a player's seat to someone already out (0036): that one also while
+  // the match waits for its other player.
   const canManage = (node: TournamentNode) =>
-    isAdmin && tournament.status === 'active' && node.status === 'ready' && !!node.playerA && !!node.playerB;
+    isAdmin && tournament.status === 'active' && node.status !== 'completed' && (!!node.playerA || !!node.playerB);
+  // Who could take a seat (0036): the tournament's players with no match left to play.
+  const seatCandidates = (node: TournamentNode) =>
+    participants
+      .filter((p) => p.playerId !== node.playerA && p.playerId !== node.playerB && !stillPlaying(nodes, p.playerId))
+      .map((p) => ({ id: p.playerId, name: p.name }))
+      .sort((x, y) => x.name.localeCompare(y.name));
 
   function onMatchPress(node: TournamentNode) {
     if (canManage(node)) {
@@ -583,8 +612,19 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
 
   function renderMyPath() {
     if (!meId) return null;
-    const path = myPath(nodes, meId, totalRounds);
+    const path = myPath(nodes, meId, totalRounds, replacements);
     if (!path || path.kind === 'won') return null;
+    if (path.kind === 'replaced') {
+      return (
+        <View style={styles.card} testID="my-replaced">
+          <Text style={styles.cardTitle}>You're out</Text>
+          <Text style={styles.cardText}>
+            <PlayerName playerId={path.by} name={nameOf(path.by, '')} style={styles.strong} /> took your place in the{' '}
+            {matchNoun(path.node.round, totalRounds, path.node.slot)}. Your results so far stay.
+          </Text>
+        </View>
+      );
+    }
     if (path.kind === 'third') {
       return (
         <View style={styles.card}>
@@ -1176,6 +1216,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
 
         {tournament.status === 'active' && paceLive && renderUpcoming()}
 
+        {renderReplacements()}
         <Text style={styles.sectionLabel}>Bracket</Text>
         <BracketTree
           nodes={nodes}
@@ -1205,6 +1246,39 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           </>
         )}
       </>
+    );
+  }
+
+  // Seats given to another player (0036), for everyone: who's in for whom.
+  function renderReplacements() {
+    const shown = replacements
+      .map((r) => ({ r, node: nodes.find((n) => n.id === r.matchId) }))
+      .filter((x): x is { r: TournamentReplacement; node: TournamentNode } => !!x.node)
+      .sort((x, y) => x.node.round - y.node.round || x.node.slot - y.node.slot);
+    if (shown.length === 0) return null;
+    return (
+      <View style={styles.swaps}>
+        {shown.map(({ r, node }) => (
+          <Text key={`${r.matchId}-${r.playerOut}`} style={styles.swapText} testID="replacement-note">
+            🔁{' '}
+            {r.playerIn === meId ? (
+              'You'
+            ) : (
+              <PlayerName playerId={r.playerIn} name={nameOf(r.playerIn, '')} style={styles.strong} />
+            )}{' '}
+            took{' '}
+            {r.playerOut === meId ? (
+              'your'
+            ) : (
+              <>
+                <PlayerName playerId={r.playerOut} name={nameOf(r.playerOut, '')} style={styles.strong} />
+                's
+              </>
+            )}{' '}
+            place in the {matchNoun(node.round, totalRounds, node.slot)}.
+          </Text>
+        ))}
+      </View>
     );
   }
 
@@ -1253,6 +1327,8 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           roundName={roundLabel(sheetNode.round, totalRounds, sheetNode.slot)}
           table={table}
           nameOf={(id) => nameOf(id, '?')}
+          matchName={matchNoun(sheetNode.round, totalRounds, sheetNode.slot)}
+          candidates={seatCandidates(sheetNode)}
           onRecord={() => {
             setSheet(null);
             onNodePress(sheetNode);
@@ -1329,6 +1405,8 @@ function createStyles(colors: Colors, dark = false) {
     lateName: { color: colors.text, fontSize: 15, fontWeight: '600' },
     lateMeta: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
     scheduleHint: { color: colors.textMuted, fontSize: 13, lineHeight: 19, marginBottom: spacing.xs },
+    swaps: { gap: spacing.xs, marginTop: spacing.sm },
+    swapText: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
     dateField: { flex: 1, gap: spacing.xs },
     fieldLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
     notice: { color: colors.success, fontSize: 13, fontWeight: '600', marginBottom: spacing.sm },
