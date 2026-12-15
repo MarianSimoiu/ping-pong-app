@@ -9,6 +9,7 @@ import {
   dayLabel,
   formatMatchTime,
   isOverdue,
+  matchTimeInText,
   PACE_MARGIN_MS,
   paceDayLabel,
   pickableDays,
@@ -18,8 +19,10 @@ import {
   type TableTime,
 } from '@/lib/schedule';
 import {
+  forfeitTournament,
   giveWalkover,
   moveTournamentMatch,
+  offerTournamentPlace,
   proposeMatchTime,
   replaceTournamentPlayer,
   scoreLine,
@@ -408,7 +411,7 @@ export function ManageMatchSheet({
       `${nameOf(inId)} takes ${nameOf(outId)}'s place?`,
       [
         `${nameOf(inId)} plays the ${matchName}${opponent ? ` against ${nameOf(opponent)}` : ''}` +
-          (node.scheduledAt ? `, still on ${formatMatchTime(node.scheduledAt, now)}.` : '.'),
+          (node.scheduledAt ? `, still ${matchTimeInText(node.scheduledAt, now)}.` : '.'),
         `${nameOf(outId)} is out of ${tournamentName}. Every result so far and everyone's rating stay as they are.`,
         node.pending ? 'The result waiting to be confirmed is dropped.' : null,
         'They are all told.',
@@ -584,6 +587,189 @@ export function ManageMatchSheet({
   );
 }
 
+// A player who can't play their next match (0037): give their place to a
+// player already out of the tournament (asked first: nothing changes until
+// they accept), or withdraw (whoever they'd play goes through without
+// playing). Each is confirmed first.
+export function LeaveTournamentSheet({
+  node,
+  meId,
+  tournamentId,
+  tournamentName,
+  matchName,
+  nameOf,
+  candidates,
+  asked,
+  thirdPlaceNext,
+  onDismiss,
+  onDone,
+}: {
+  node: TournamentNode;
+  meId: string;
+  tournamentId: string;
+  tournamentName: string;
+  matchName: string; // "semifinal"
+  nameOf: (id: string | null) => string;
+  // Who could take the place: the tournament's players with no match left.
+  candidates: { id: string; name: string }[];
+  asked: string | null; // who they've asked already, if anyone
+  thirdPlaceNext: boolean; // a semifinal: the third-place match goes too
+  onDismiss: () => void;
+  onDone: () => void;
+}) {
+  const styles = useStyles();
+  const [now] = useState(() => Date.now());
+  const [mode, setMode] = useState<'menu' | 'give'>('menu');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const opponent = node.playerA === meId ? node.playerB : node.playerA;
+  const against = opponent ? ` against ${nameOf(opponent)}` : '';
+  const when = node.scheduledAt ? `, ${matchTimeInText(node.scheduledAt, now)}` : '';
+
+  async function act(kind: string, action: () => Promise<void>) {
+    setBusy(kind);
+    setError(null);
+    try {
+      await action();
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Something went wrong');
+      setBusy(null);
+    }
+  }
+
+  async function give(toId: string) {
+    const ok = await confirmAction(
+      `Ask ${nameOf(toId)} to take your place?`,
+      [
+        `If ${nameOf(toId)} accepts, they play your ${matchName}${against}${when}, and on from there if they win.`,
+        `You're out of ${tournamentName} then: your results so far and your rating stay as they are.`,
+        'Until they answer nothing changes, and you can take it back.',
+      ].join(' '),
+      `Ask ${nameOf(toId)}`,
+    );
+    if (ok) act(`give-${toId}`, () => offerTournamentPlace(node.id, toId));
+  }
+
+  async function withdraw() {
+    const ok = await confirmAction(
+      `Withdraw from ${tournamentName}?`,
+      [
+        opponent
+          ? `${nameOf(opponent)} goes through without playing.`
+          : `Whoever you'd play in the ${matchName} goes through without playing.`,
+        thirdPlaceNext ? 'So does your opponent in the third-place match.' : null,
+        `You're out of ${tournamentName}: your results so far and your rating stay as they are.`,
+        asked ? `Your ask to ${nameOf(asked)} is taken back.` : null,
+        "This can't be undone.",
+      ]
+        .filter(Boolean)
+        .join(' '),
+      'Withdraw',
+    );
+    if (ok) act('withdraw', () => forfeitTournament(tournamentId));
+  }
+
+  const close = busy ? () => {} : onDismiss;
+
+  if (mode === 'give') {
+    return (
+      <BottomSheet visible onDismiss={close} nativeID="give-place-sheet">
+        <SheetHeader
+          icon={<Text style={styles.icon}>🔁</Text>}
+          title="Who takes your place?"
+          subtitle={`Players already out of ${tournamentName}. They're asked first: nothing changes until they accept.`}
+        />
+        {candidates.length === 0 ? (
+          <Text style={styles.note}>Nobody can yet: everyone else in {tournamentName} still has a match to play.</Text>
+        ) : (
+          <ScrollView style={styles.candidates} contentContainerStyle={styles.candidateList}>
+            {candidates.map((c) => (
+              <ActionButton
+                key={c.id}
+                label={c.name}
+                onPress={() => give(c.id)}
+                busy={busy === `give-${c.id}`}
+                disabled={busy !== null}
+                variant="outline"
+              />
+            ))}
+          </ScrollView>
+        )}
+        {error && <Text style={styles.error}>{error}</Text>}
+        <SheetButton
+          label="Back"
+          onPress={() => {
+            setMode('menu');
+            setError(null);
+          }}
+          secondary
+        />
+      </BottomSheet>
+    );
+  }
+
+  return (
+    <BottomSheet visible onDismiss={close} nativeID="leave-sheet">
+      <SheetHeader icon={<Text style={styles.icon}>🤒</Text>} title="Can't play?" subtitle={`Your ${matchName}${against}${when}.`} />
+      <LeaveOption
+        title="Give your place to someone"
+        text={
+          asked
+            ? `You've asked ${nameOf(asked)}. To ask someone else, take that back first (on your match).`
+            : `A player already out of ${tournamentName} plays it instead, once they accept. Until then nothing changes.`
+        }
+        onPress={() => {
+          setError(null);
+          setMode('give');
+        }}
+        disabled={!!asked || busy !== null}
+      />
+      <LeaveOption
+        title={`Withdraw from ${tournamentName}`}
+        text={`${opponent ? nameOf(opponent) : "Whoever you'd play"} goes through without playing. You're out.`}
+        onPress={withdraw}
+        busy={busy === 'withdraw'}
+        disabled={busy !== null}
+      />
+      {error && <Text style={styles.error}>{error}</Text>}
+      <SheetButton label="Back" onPress={onDismiss} secondary />
+    </BottomSheet>
+  );
+}
+
+function LeaveOption({
+  title,
+  text,
+  onPress,
+  busy,
+  disabled,
+}: {
+  title: string;
+  text: string;
+  onPress: () => void;
+  busy?: boolean;
+  disabled?: boolean;
+}) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={onPress}
+      disabled={disabled || busy}
+      style={[styles.option, disabled && !busy && styles.actionDisabled]}
+    >
+      <View style={{ flex: 1 }}>
+        <Text style={styles.optionTitle}>{title}</Text>
+        <Text style={styles.optionText}>{text}</Text>
+      </View>
+      {busy ? <ActivityIndicator color={colors.text} /> : <Text style={styles.chevron}>›</Text>}
+    </Pressable>
+  );
+}
+
 function ActionButton({
   label,
   onPress,
@@ -668,6 +854,7 @@ function createStyles(colors: Colors) {
     optionTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
     optionText: { color: colors.textMuted, fontSize: 13, lineHeight: 18, marginTop: 2 },
     note: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
+    chevron: { color: colors.textMuted, fontSize: 22, fontWeight: '600' },
     candidates: { maxHeight: 300 },
     candidateList: { gap: spacing.sm },
     error: { color: colors.danger, fontSize: 14 },

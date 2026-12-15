@@ -27,8 +27,14 @@ import {
   tournamentResultConfirmed,
   tournamentResultDeclined,
   tournamentResultToConfirm,
+  placeDeclined,
+  placeOffered,
+  placeOfferOff,
+  placeTaken,
   playerReplaced,
+  playerWithdrew,
   walkoverGiven,
+  withdrawalWalkover,
 } from './messages.ts';
 
 Deno.test('games won per side, from stored scores', () => {
@@ -348,4 +354,51 @@ Deno.test('a player replaced (0036): the one coming in, their opponent, the one 
   assertEquals(tbd.replacement.body, "You take Ana's place in the semifinal. Your opponent is still to be decided.");
   assertEquals(tbd.opponent, null);
   assertEquals(tbd.replaced.body, 'In the semifinal. Your results so far stay.');
+});
+
+Deno.test('leaving a tournament (0037): asked to take a place, the answers, a withdrawal', () => {
+  const t = { tournamentId: 't1', tournament: 'Last Serve of 2026' };
+  const at = '2026-12-16T12:00:00Z'; // Wednesday 14:00 in Bucharest
+  const place = { url: '/tournaments/t1', tag: 'place-t1' };
+  const page = { url: '/tournaments/t1', tag: 'tournament-t1' };
+  assertEquals(placeOffered({ ...t, match: 'semifinal', from: 'Ana', opponent: 'Cris', at }), {
+    title: 'Ana asks you to take their place',
+    body: "Ana can't play their semifinal against Cris on Wed 16 Dec, 14:00. Open Last Serve of 2026 to accept or decline.",
+    ...place,
+  });
+  assertEquals(
+    placeOffered({ ...t, match: 'final', from: 'Ana', opponent: null, at: null }).body,
+    "Ana can't play their final. Open Last Serve of 2026 to accept or decline.",
+  );
+  assertEquals(placeOfferOff({ ...t, match: 'semifinal', from: 'Ana' }), {
+    title: "Last Serve of 2026: Ana's ask is off",
+    body: "You don't need to take Ana's place in the semifinal any more.",
+    ...place,
+  });
+  assertEquals(placeDeclined({ ...t, to: 'Ben', taken: false }), {
+    title: "Last Serve of 2026: Ben can't take your place",
+    body: 'Ben declined. Ask someone else, or withdraw.',
+    ...place,
+  });
+  assertEquals(placeDeclined({ ...t, to: 'Ben', taken: true }).body, "Ben took another player's place. Ask someone else, or withdraw.");
+  assertEquals(placeTaken({ ...t, match: 'semifinal', from: 'Ana', to: 'Ben', opponent: 'Cris' }), {
+    title: "Last Serve of 2026: Ben takes Ana's place",
+    body: 'In the semifinal against Cris: Ana asked and Ben accepted.',
+    ...page,
+  });
+  assertEquals(withdrawalWalkover({ ...t, match: 'semifinal', withdrawn: 'Ana' }), {
+    title: 'Last Serve of 2026: you go through',
+    body: 'Ana withdrew from the tournament: your semifinal is a walkover to you.',
+    ...page,
+  });
+  assertEquals(withdrawalWalkover({ ...t, match: 'third-place match', withdrawn: 'Ana' }).title, 'Last Serve of 2026: walkover to you');
+  assertEquals(playerWithdrew({ ...t, player: 'Ana', match: 'semifinal', opponent: 'Cris' }), {
+    title: 'Last Serve of 2026: Ana withdrew',
+    body: 'Cris gets the semifinal as a walkover.',
+    ...page,
+  });
+  assertEquals(
+    playerWithdrew({ ...t, player: 'Ana', match: 'final', opponent: null }).body,
+    'Whoever comes through to their final gets it as a walkover.',
+  );
 });

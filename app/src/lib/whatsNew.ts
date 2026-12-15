@@ -1,6 +1,6 @@
 import { challengesTwoWayLive } from '@/lib/challenges';
 import { readyToPlayLive } from '@/lib/ready';
-import { tournamentPaceLive } from '@/lib/tournaments';
+import { tournamentLeaveLive, tournamentPaceLive } from '@/lib/tournaments';
 import { clubDay } from '@/lib/schedule';
 
 // "What's new": a short note about an update, shown once to each player on
@@ -31,6 +31,25 @@ export type Update = {
 export type HomeSection = 'ready' | 'challenges';
 
 export const UPDATES: Update[] = [
+  {
+    id: '2026-12-leave-tournament',
+    until: '2027-01-31',
+    emoji: '🤒',
+    title: "New: can't play? You decide",
+    subtitle: "Ill or away during a tournament? Tap Can't play? on your match.",
+    points: [
+      {
+        icon: '🔁',
+        text: 'Give your place to a player already out of the tournament. They play your match, and on from there if they win, once they accept.',
+      },
+      { icon: '🏳️', text: 'Or withdraw: whoever you’d play next goes through without playing.' },
+      {
+        icon: '✅',
+        text: 'You confirm first, and results so far and everyone’s rating stay as they are.',
+      },
+    ],
+    live: tournamentLeaveLive,
+  },
   {
     id: '2026-12-tournament-pace',
     until: '2027-01-31',

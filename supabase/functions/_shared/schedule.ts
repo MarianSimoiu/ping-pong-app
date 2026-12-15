@@ -1,9 +1,18 @@
 // Telling players when their tournament matches are (migration 0018 gives
-// the times), and the admins when one wasn't played.
+// the times), when an opponent's withdrawal put them through (0037) and when
+// an ask to take a place went with its match (0037), and the admins when a
+// match wasn't played.
 
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
-import { matchOverdue, matchScheduled, matchTimeRequested, type PushMessage } from './messages.ts';
+import {
+  matchOverdue,
+  matchScheduled,
+  matchTimeRequested,
+  placeOfferOff,
+  type PushMessage,
+  withdrawalWalkover,
+} from './messages.ts';
 import { notifyEach } from './notify.ts';
 import { clubDate, clubDayStart, matchName } from './rounds.ts';
 
@@ -18,7 +27,14 @@ export type ScheduleRequest =
   | { action: 'accept' | 'decline' | 'withdraw'; matchId: string }
   | { action: 'dates'; tournamentId: string; round: number; startsOn: string; endsOn: string }
   | { action: 'walkover'; matchId: string; winnerId: string }
-  | { action: 'replace'; matchId: string; outId: string; inId: string };
+  | { action: 'replace'; matchId: string; outId: string; inId: string }
+  // A player leaving (0037): withdraw from the tournament, or ask a player
+  // already out of it to take their seat (who accepts or declines; the one
+  // who asked can take it back).
+  | { action: 'forfeit'; tournamentId: string }
+  | { action: 'offer_place'; matchId: string; toId: string }
+  | { action: 'cancel_place'; matchId: string }
+  | { action: 'accept_place' | 'decline_place'; matchId: string; fromId: string };
 
 export const ADMIN_ACTIONS = ['move', 'dates', 'walkover', 'replace'] as const;
 
@@ -50,6 +66,11 @@ export function parseScheduleRequest(
     if (!startsOn || !DAY.test(startsOn) || !endsOn || !DAY.test(endsOn)) return { ok: false, error: 'Pick the first and last day' };
     return { ok: true, value: { action, tournamentId, round, startsOn, endsOn } };
   }
+  if (action === 'forfeit') {
+    const tournamentId = text(body.tournamentId);
+    if (!tournamentId) return { ok: false, error: 'tournamentId is required' };
+    return { ok: true, value: { action, tournamentId } };
+  }
   const matchId = text(body.tournamentMatchId);
   if (!matchId) return { ok: false, error: 'tournamentMatchId is required' };
   if (action === 'propose' || action === 'move') {
@@ -70,7 +91,22 @@ export function parseScheduleRequest(
     if (!inId) return { ok: false, error: 'Who takes their place?' };
     return { ok: true, value: { action, matchId, outId, inId } };
   }
-  return { ok: false, error: 'action must be pace, propose, accept, decline, withdraw, move, dates, walkover or replace' };
+  if (action === 'offer_place') {
+    const toId = text(body.toId);
+    if (!toId) return { ok: false, error: 'Who takes your place?' };
+    return { ok: true, value: { action, matchId, toId } };
+  }
+  if (action === 'cancel_place') return { ok: true, value: { action, matchId } };
+  if (action === 'accept_place' || action === 'decline_place') {
+    const fromId = text(body.fromId);
+    if (!fromId) return { ok: false, error: 'Whose ask?' };
+    return { ok: true, value: { action, matchId, fromId } };
+  }
+  return {
+    ok: false,
+    error:
+      'action must be pace, propose, accept, decline, withdraw, move, dates, walkover, replace, forfeit, offer_place, cancel_place, accept_place or decline_place',
+  };
 }
 
 // When a player would like to play a match (migration 0034): `at`, or as
@@ -182,6 +218,113 @@ export async function announceSchedules(
     if (notes.length > 0) await send(admin, notes);
   } catch (e) {
     console.warn('Schedule announcement failed', e);
+  }
+}
+
+// Tells each player who went through because their opponent withdrew
+// (0037: when they did, or when this player came through to them). Claimed
+// first, so two calls can't both send it. Returns who went through (for their
+// rewards: a final won this way makes a champion). Never throws.
+export async function announceWithdrawals(
+  admin: SupabaseClient,
+  tournamentId: string,
+  send: Send = notifyEach,
+): Promise<string[]> {
+  try {
+    const { data: claimed, error } = await admin
+      .from('tournament_matches')
+      .update({ withdrawal_announced: true })
+      .eq('tournament_id', tournamentId)
+      .eq('withdrawal_announced', false)
+      .select('round, slot, player_a, player_b, winner_id');
+    if (error) throw error;
+    const won = (claimed ?? []).filter((m) => m.winner_id && m.player_a && m.player_b);
+    if (won.length === 0) return [];
+
+    const { data: t, error: tError } = await admin.from('tournaments').select('name, size').eq('id', tournamentId).single();
+    if (tError) throw tError;
+    const total = Math.log2(t.size);
+    const nameOf = await names(admin, won.flatMap((m) => [m.player_a, m.player_b]));
+    await send(
+      admin,
+      won.map((m) => ({
+        playerId: m.winner_id,
+        message: withdrawalWalkover({
+          tournamentId,
+          tournament: t.name,
+          match: matchName(m.round, total, m.slot),
+          withdrawn: nameOf.get(m.winner_id === m.player_a ? m.player_b : m.player_a) ?? 'Your opponent',
+        }),
+      })),
+    );
+    return won.map((m) => m.winner_id);
+  } catch (e) {
+    console.warn('Withdrawal announcement failed', e);
+    return [];
+  }
+}
+
+// An open ask to take a player's place (0037).
+export type PlaceAsk = { match_id: string; from_player: string; to_player: string };
+
+// The open asks in a tournament: read before a change, to tell who an ask
+// that went was meant for. Never throws (none, when they can't be read).
+export async function asksIn(admin: SupabaseClient, tournamentId: string): Promise<PlaceAsk[]> {
+  const { data, error } = await admin
+    .from('tournament_place_offers')
+    .select('match_id, from_player, to_player')
+    .eq('tournament_id', tournamentId);
+  if (error) {
+    console.warn('Could not read the asks to take a place', error);
+    return [];
+  }
+  return (data ?? []) as PlaceAsk[];
+}
+
+// Asks from `before` whose match has been decided since (played, or given
+// as a walkover): 0037 dropped them, and the player asked is told it's off.
+// Returns who was told. Never throws.
+export async function announceDecidedAsks(
+  admin: SupabaseClient,
+  tournamentId: string,
+  before: PlaceAsk[],
+  send: Send = notifyEach,
+): Promise<string[]> {
+  if (before.length === 0) return [];
+  try {
+    const { data: decided, error } = await admin
+      .from('tournament_matches')
+      .select('id, round, slot')
+      .in('id', [...new Set(before.map((o) => o.match_id))])
+      .eq('status', 'completed');
+    if (error) throw error;
+    const done = new Map((decided ?? []).map((m: { id: string; round: number; slot: number }) => [m.id, m]));
+    const gone = before.filter((o) => done.has(o.match_id));
+    if (gone.length === 0) return [];
+
+    const { data: t, error: tError } = await admin.from('tournaments').select('name, size').eq('id', tournamentId).single();
+    if (tError) throw tError;
+    const total = Math.log2(t.size);
+    const nameOf = await names(admin, gone.map((o) => o.from_player));
+    await send(
+      admin,
+      gone.map((o) => {
+        const m = done.get(o.match_id)!;
+        return {
+          playerId: o.to_player,
+          message: placeOfferOff({
+            tournamentId,
+            tournament: t.name,
+            match: matchName(m.round, total, m.slot),
+            from: nameOf.get(o.from_player) ?? 'A player',
+          }),
+        };
+      }),
+    );
+    return gone.map((o) => o.to_player);
+  } catch (e) {
+    console.warn('Announcing the asks that went failed', e);
+    return [];
   }
 }
 

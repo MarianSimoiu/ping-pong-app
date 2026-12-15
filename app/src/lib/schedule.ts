@@ -92,6 +92,13 @@ export function dayLabel(day: string, now: Date | number = Date.now()): string {
 export const formatMatchTime = (iso: string, now: Date | number = Date.now()): string =>
   `${dayLabel(clubDay(iso), now)} · ${clubClock(iso)}`;
 
+// The same inside a sentence: "tomorrow at 11:00", "on Mon 16 Nov at 11:00".
+export function matchTimeInText(iso: string, now: Date | number = Date.now()): string {
+  const day = clubDay(iso);
+  const label = dayLabel(day, now);
+  return `${label === formatDay(day) ? `on ${label}` : label.toLowerCase()} at ${clubClock(iso)}`;
+}
+
 // "Mon 16 Nov", or "Mon 16 – Wed 18 Nov" for a round over several days.
 export function formatDayRange(start: string, end: string): string {
   if (start === end) return formatDay(start);

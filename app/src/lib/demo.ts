@@ -29,6 +29,7 @@ import {
 } from '@/lib/schedule';
 import type {
   GameScore,
+  PlaceOffer,
   TournamentDetail,
   TournamentPace,
   TournamentListItem,
@@ -174,8 +175,10 @@ type TStore = {
   rounds: TournamentRound[]; // the days each round is played, once drawn (before 0034)
   paces?: (TournamentPace & { used?: boolean })[]; // when players would like to play (0034); kept once used (0035)
   replacements?: TournamentReplacement[]; // seats given to another player (0036)
+  withdrawals?: string[]; // players who withdrew (0037)
+  placeOffers?: PlaceOffer[]; // open asks to take a player's place (0037)
 };
-const tournaments: TStore[] = [finishedTournament(), sampleTournament(), openTournament(), lunchLeague()];
+const tournaments: TStore[] = [finishedTournament(), sampleTournament(), openTournament(), lunchLeague(), coffeeBreakCup()];
 
 // --- profile / leaderboard ---------------------------------------------------
 
@@ -847,6 +850,11 @@ export function demoTournamentDetail(id: string): TournamentDetail {
     paces: (t.paces ?? []).map(({ playerId, round, at }) => ({ playerId, round, at })),
     paceLive: true,
     replacements: (t.replacements ?? []).map((r) => ({ ...r })),
+    withdrawals: [...(t.withdrawals ?? [])],
+    // Only your own asks, made or received (as the server lets you read).
+    placeOffers: (t.placeOffers ?? [])
+      .filter((o) => o.fromPlayer === DEMO_ME || o.toPlayer === DEMO_ME)
+      .map((o) => ({ ...o })),
   };
 }
 
@@ -1085,8 +1093,10 @@ function waitingResults(recordedByYou: boolean) {
 // semifinal's loser to the third-place match, seated first so it gets the
 // earlier time (0030). The final and the third-place match both played, the
 // tournament is over.
-function advance(t: TStore, node: TournamentNode, winner: string): void {
+function advance(t: TStore, node: TournamentNode, winner: string | null): void {
   Object.assign(node, { winnerId: winner, status: 'completed', proposedAt: null, proposedBy: null });
+  // Its asks to take a place go (0037).
+  t.placeOffers = (t.placeOffers ?? []).filter((o) => o.matchId !== node.id);
   const rounds = Math.log2(t.summary.size!);
   if (node.round < rounds) {
     const parent = t.nodes.find((n) => n.round === node.round + 1 && n.slot === Math.floor(node.slot / 2))!;
@@ -1098,9 +1108,11 @@ function advance(t: TStore, node: TournamentNode, winner: string): void {
       if (node.slot === 0) third.playerA = loser;
       else third.playerB = loser;
       if (third.playerA && third.playerB) third.status = 'ready';
-      scheduleMatches(t);
     }
     if (parent.playerA && parent.playerB) parent.status = 'ready';
+    // A match with a player who withdrew goes as a walkover (0037), before
+    // the rest get their times.
+    settle(t);
     scheduleMatches(t);
   } else if (t.nodes.every((n) => n.round !== rounds || n.status === 'completed')) {
     t.summary.status = 'completed';
@@ -1283,6 +1295,13 @@ export function demoGiveWalkover(id: string, winnerId: string): void {
 // seat of one who can't go on; the match keeps its time.
 export function demoReplaceTournamentPlayer(id: string, outId: string, inId: string): void {
   const { t, node } = nodeOf(id);
+  giveSeat(t, node, outId, inId, true);
+}
+
+// Mirrors give_tournament_seat (0036, 0037): `organizer` when the organizer
+// made the change (the time is theirs then).
+function giveSeat(t: TStore, node: TournamentNode, outId: string, inId: string, organizer: boolean): void {
+  const id = node.id;
   if (t.summary.status !== 'active') throw new Error('Players can only be replaced while the tournament is being played');
   if (node.status === 'completed') throw new Error('This match has been played');
   if (outId !== node.playerA && outId !== node.playerB) throw new Error("Pick one of this match's players to replace");
@@ -1300,10 +1319,13 @@ export function demoReplaceTournamentPlayer(id: string, outId: string, inId: str
     }
   }
   node.pending = null;
+  // Back in; asks for this seat, or to them, go (0037).
+  t.withdrawals = (t.withdrawals ?? []).filter((p) => p !== inId);
+  t.placeOffers = (t.placeOffers ?? []).filter((o) => !(o.matchId === id && o.fromPlayer === outId) && o.toPlayer !== inId);
   if (node.playerA === outId) node.playerA = inId;
   else node.playerB = inId;
   if (node.proposedBy === outId) Object.assign(node, { proposedAt: null, proposedBy: null });
-  if (node.scheduledAt) node.timeSource = 'organizer';
+  if (node.scheduledAt && organizer) node.timeSource = 'organizer';
   // One row per seat: its first player, and who has it now.
   const swaps = t.replacements ?? [];
   const seat = swaps.find((r) => r.matchId === id && r.playerIn === outId);
@@ -1312,6 +1334,86 @@ export function demoReplaceTournamentPlayer(id: string, outId: string, inId: str
   else seat.playerIn = inId;
   t.replacements = swaps;
   scheduleMatches(t);
+}
+
+// --- leaving a tournament (0037) ---------------------------------------------
+// Mirrors 0037: you withdraw (whoever you'd play next goes through without
+// playing), or ask a player already out to take your seat, who accepts or
+// declines. Nobody answers your asks here; Ben asks you in the Coffee Break Cup.
+
+const stillIn = (t: TStore, playerId: string) =>
+  t.nodes.some((n) => n.status !== 'completed' && (n.playerA === playerId || n.playerB === playerId));
+
+// Every match ready to be played with a player who withdrew goes to the other
+// as a walkover (nobody's when both did: the third-place match).
+function settle(t: TStore): void {
+  const out = new Set(t.withdrawals ?? []);
+  for (;;) {
+    const n = t.nodes
+      .filter((x) => x.status === 'ready' && x.playerA && x.playerB && !x.pending && (out.has(x.playerA) || out.has(x.playerB)))
+      .sort((a, b) => a.round - b.round || a.slot - b.slot)[0];
+    if (!n) return;
+    const aOut = out.has(n.playerA!);
+    const bOut = out.has(n.playerB!);
+    n.walkover = true;
+    advance(t, n, aOut && bOut ? null : aOut ? n.playerB : n.playerA);
+  }
+}
+
+export function demoForfeitTournament(id: string): void {
+  const t = find(id);
+  if (t.summary.status !== 'active') throw new Error('You can only withdraw while the tournament is being played');
+  if (!t.participants.some((p) => p.playerId === DEMO_ME)) throw new Error("You're not playing in this tournament");
+  if ((t.withdrawals ?? []).includes(DEMO_ME)) throw new Error('You have already withdrawn from this tournament');
+  const node = t.nodes
+    .filter((n) => n.status !== 'completed' && (n.playerA === DEMO_ME || n.playerB === DEMO_ME))
+    .sort((a, b) => a.round - b.round)[0];
+  if (!node) throw new Error('You have no match left to play in this tournament');
+  if (node.pending) throw new Error("Your match has a result waiting to be confirmed: once it's settled you can withdraw");
+  t.withdrawals = [...(t.withdrawals ?? []), DEMO_ME];
+  t.placeOffers = (t.placeOffers ?? []).filter((o) => o.fromPlayer !== DEMO_ME);
+  settle(t);
+  scheduleMatches(t);
+}
+
+export function demoOfferPlace(id: string, toId: string): void {
+  const { t, node } = nodeOf(id);
+  if (t.summary.status !== 'active') throw new Error('You can only give your place while the tournament is being played');
+  if (node.status === 'completed') throw new Error('This match has been played');
+  if (node.playerA !== DEMO_ME && node.playerB !== DEMO_ME) throw new Error('Only a player of this match can give their place');
+  if ((t.withdrawals ?? []).includes(DEMO_ME)) throw new Error('You have withdrawn from this tournament');
+  if (node.pending) throw new Error('This match has a result waiting to be confirmed');
+  if (!toId || toId === DEMO_ME) throw new Error('Pick who takes your place');
+  if (!t.participants.some((p) => p.playerId === toId)) throw new Error('Only a player from this tournament can take your place');
+  if (stillIn(t, toId)) throw new Error(`${byId(toId)?.name ?? 'That player'} still has a match to play in this tournament`);
+  const asked = (t.placeOffers ?? []).find((o) => o.matchId === id && o.fromPlayer === DEMO_ME);
+  if (asked) throw new Error(`You have already asked ${byId(asked.toPlayer)?.name ?? 'someone'}: take that back first`);
+  t.placeOffers = [...(t.placeOffers ?? []), { matchId: id, fromPlayer: DEMO_ME, toPlayer: toId }];
+}
+
+export function demoCancelPlaceOffer(id: string): void {
+  const { t } = nodeOf(id);
+  const before = (t.placeOffers ?? []).length;
+  t.placeOffers = (t.placeOffers ?? []).filter((o) => !(o.matchId === id && o.fromPlayer === DEMO_ME));
+  if (t.placeOffers.length === before) throw new Error('There is no ask to take back');
+}
+
+export function demoAnswerPlaceOffer(id: string, fromId: string, accept: boolean): void {
+  const { t, node } = nodeOf(id);
+  const ask = (t.placeOffers ?? []).find((o) => o.matchId === id && o.fromPlayer === fromId && o.toPlayer === DEMO_ME);
+  if (!ask) throw new Error('This ask is no longer open');
+  if (!accept) {
+    t.placeOffers = (t.placeOffers ?? []).filter((o) => o !== ask);
+    return;
+  }
+  if (t.summary.status !== 'active') throw new Error("This tournament isn't being played any more");
+  if (node.status === 'completed') throw new Error('That match has been decided');
+  if (node.playerA !== fromId && node.playerB !== fromId) {
+    throw new Error(`${byId(fromId)?.name ?? 'That player'} isn't in that match any more`);
+  }
+  if (node.pending) throw new Error('That match has a result waiting to be confirmed');
+  if (stillIn(t, DEMO_ME)) throw new Error('You have a match to play in this tournament yourself');
+  giveSeat(t, node, fromId, DEMO_ME, false);
 }
 
 // --- helpers -----------------------------------------------------------------
@@ -1569,6 +1671,77 @@ function lunchLeague(): TStore {
       { round: 1, startsOn: today, endsOn: today, fixed: false },
       { round: 2, startsOn: nextWeekday(today), endsOn: nextWeekday(today), fixed: false },
     ],
+  };
+}
+
+// In progress, 4 players: Ben beat you in your semifinal and Dana beat you for
+// third place, so you're out. Ben can't play the final against Ana tomorrow
+// and asks you to take his place (0037): yours to accept or decline.
+function coffeeBreakCup(): TStore {
+  const ids = ['p3', 'p2', 'p5', DEMO_ME]; // seeds 1-4: Ben v you, Ana v Dana
+  const { nodes, size } = buildBracket(ids);
+  const today = clubDay(Date.now());
+  const [yesterday, tomorrow] = [addDays(today, -1), nextWeekday(today)];
+  const at = (day: string, hhmm: string) => clubMoment(day, hhmm).toISOString();
+  const node = (round: number, slot: number) => nodes.find((n) => n.round === round && n.slot === slot)!;
+  Object.assign(node(1, 0), {
+    winnerId: 'p3',
+    status: 'completed',
+    scheduledAt: at(yesterday, '12:00'),
+    plannedOn: yesterday,
+    games: [{ a: 11, b: 8 }, { a: 9, b: 11 }, { a: 11, b: 6 }],
+  }); // Ben v you
+  Object.assign(node(1, 1), {
+    winnerId: 'p2',
+    status: 'completed',
+    scheduledAt: at(yesterday, '12:30'),
+    plannedOn: yesterday,
+    games: [{ a: 11, b: 5 }, { a: 11, b: 7 }],
+  }); // Ana v Dana
+  Object.assign(node(2, 1), {
+    playerA: DEMO_ME,
+    playerB: 'p5',
+    winnerId: 'p5',
+    status: 'completed',
+    scheduledAt: at(yesterday, '15:00'),
+    plannedOn: yesterday,
+    games: [{ a: 11, b: 9 }, { a: 7, b: 11 }, { a: 8, b: 11 }],
+  }); // third place: Dana beat you
+  const final = Object.assign(node(2, 0), {
+    playerA: 'p3',
+    playerB: 'p2',
+    status: 'ready',
+    scheduledAt: at(tomorrow, '12:00'),
+    plannedOn: tomorrow,
+    timeSource: 'asap',
+  });
+  return {
+    summary: {
+      id: 'demo-t4',
+      name: 'Coffee Break Cup',
+      status: 'active',
+      size,
+      bestOf: 3,
+      tier: 1,
+      createdAt: new Date(Date.now() - 2 * 864e5).toISOString(),
+      kickoffAt: new Date(Date.now() - 1.5 * 864e5).toISOString(),
+      endedAt: null,
+      createdBy: 'p2',
+    },
+    registrations: [],
+    participants: ids.map((playerId, i) => ({
+      playerId,
+      seed: i + 1,
+      pot: i < 2 ? 1 : 2,
+      name: byId(playerId)?.name ?? '—',
+      avatarUrl: null,
+      rating: byId(playerId)?.rating ?? null,
+      registeredAt: null,
+    })),
+    nodes,
+    rounds: [],
+    paces: [],
+    placeOffers: [{ matchId: final.id, fromPlayer: 'p3', toPlayer: DEMO_ME }],
   };
 }
 
