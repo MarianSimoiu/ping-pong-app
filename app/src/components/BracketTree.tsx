@@ -628,6 +628,14 @@ function MatchBox({
       </Text>
     );
     said = `${asked} asked for, not agreed yet`;
+  } else if (pressable && node.status === 'pending') {
+    // The organizer's options while it waits for its other player (0036).
+    middle = (
+      <Text style={[styles.midMuted, styles.midAction]} numberOfLines={1}>
+        Options ›
+      </Text>
+    );
+    said = 'organizer options';
   }
 
   // Each player's points in every game, on their row: the match's, or the

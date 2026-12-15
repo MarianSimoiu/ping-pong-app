@@ -34,6 +34,7 @@ import type {
   TournamentListItem,
   TournamentNode,
   TournamentParticipant,
+  TournamentReplacement,
   TournamentRound,
   TournamentSummary,
 } from '@/lib/tournaments';
@@ -172,6 +173,7 @@ type TStore = {
   nodes: TournamentNode[];
   rounds: TournamentRound[]; // the days each round is played, once drawn (before 0034)
   paces?: (TournamentPace & { used?: boolean })[]; // when players would like to play (0034); kept once used (0035)
+  replacements?: TournamentReplacement[]; // seats given to another player (0036)
 };
 const tournaments: TStore[] = [finishedTournament(), sampleTournament(), openTournament(), lunchLeague()];
 
@@ -844,6 +846,7 @@ export function demoTournamentDetail(id: string): TournamentDetail {
     table: demoTable(),
     paces: (t.paces ?? []).map(({ playerId, round, at }) => ({ playerId, round, at })),
     paceLive: true,
+    replacements: (t.replacements ?? []).map((r) => ({ ...r })),
   };
 }
 
@@ -1274,6 +1277,41 @@ export function demoGiveWalkover(id: string, winnerId: string): void {
   node.pending = null;
   node.walkover = true;
   advance(t, node, winnerId);
+}
+
+// Mirrors replace_tournament_player (0036): a player already out takes the
+// seat of one who can't go on; the match keeps its time.
+export function demoReplaceTournamentPlayer(id: string, outId: string, inId: string): void {
+  const { t, node } = nodeOf(id);
+  if (t.summary.status !== 'active') throw new Error('Players can only be replaced while the tournament is being played');
+  if (node.status === 'completed') throw new Error('This match has been played');
+  if (outId !== node.playerA && outId !== node.playerB) throw new Error("Pick one of this match's players to replace");
+  if (!inId || inId === outId) throw new Error('Pick who takes their place');
+  if (!t.participants.some((p) => p.playerId === inId)) throw new Error('Only a player from this tournament can take the place');
+  if (t.nodes.some((n) => n.status !== 'completed' && (n.playerA === inId || n.playerB === inId))) {
+    throw new Error(`${byId(inId)?.name ?? 'That player'} still has a match to play in this tournament`);
+  }
+  const other = node.playerA === outId ? node.playerB : node.playerA;
+  // No time and nothing asked of anyone after this: the opponent's wish counts again.
+  if (other && !node.scheduledAt && (!node.proposedAt || node.proposedBy === outId)) {
+    const first = !hasPlayed(t, other);
+    for (const p of t.paces ?? []) {
+      if (p.playerId === other && (p.round === node.round || (first && p.round === 0))) p.used = false;
+    }
+  }
+  node.pending = null;
+  if (node.playerA === outId) node.playerA = inId;
+  else node.playerB = inId;
+  if (node.proposedBy === outId) Object.assign(node, { proposedAt: null, proposedBy: null });
+  if (node.scheduledAt) node.timeSource = 'organizer';
+  // One row per seat: its first player, and who has it now.
+  const swaps = t.replacements ?? [];
+  const seat = swaps.find((r) => r.matchId === id && r.playerIn === outId);
+  if (!seat) swaps.push({ matchId: id, playerOut: outId, playerIn: inId });
+  else if (seat.playerOut === inId) swaps.splice(swaps.indexOf(seat), 1);
+  else seat.playerIn = inId;
+  t.replacements = swaps;
+  scheduleMatches(t);
 }
 
 // --- helpers -----------------------------------------------------------------

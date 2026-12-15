@@ -16,7 +16,12 @@ export async function awardSeasonPoints(admin: SupabaseClient, tournamentId: str
 
   const { data: allNodes } = await admin
     .from('tournament_matches')
-    .select('round, slot, player_a, player_b, winner_id, status')
+    .select('id, round, slot, player_a, player_b, winner_id, status')
+    .eq('tournament_id', tournamentId);
+  // Players whose seat went to someone else (0036): out in that match's round.
+  const { data: swaps } = await admin
+    .from('tournament_replacements')
+    .select('match_id, player_out')
     .eq('tournament_id', tournamentId);
   const totalRounds = Math.log2(finished.size);
   const bracketNodes = (allNodes ?? []).map((n: any) => ({
@@ -27,7 +32,11 @@ export async function awardSeasonPoints(admin: SupabaseClient, tournamentId: str
     winner: n.winner_id,
     status: n.status,
   }));
-  const placements = computePlacements(bracketNodes, totalRounds);
+  const replaced = (swaps ?? []).flatMap((s: any) => {
+    const n = (allNodes ?? []).find((x: any) => x.id === s.match_id);
+    return n ? [{ playerId: s.player_out, round: n.round, slot: n.slot }] : [];
+  });
+  const placements = computePlacements(bracketNodes, totalRounds, replaced);
   const expiresAt = new Date(Date.now() + WINDOW_DAYS * DAY_MS).toISOString();
   const awards = placements.map((p) => ({
     player_id: p.playerId,

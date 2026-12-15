@@ -181,7 +181,18 @@ export type TournamentDetail = {
   // them yet (until it does, matches get their times as before).
   paces: TournamentPace[];
   paceLive: boolean;
+  // Seats given to another player (0036): one per seat, its first player and
+  // who has it now.
+  replacements: TournamentReplacement[];
 };
+
+// A player who couldn't go on, and the player already out of the tournament
+// who took their seat in a match (migration 0036).
+export type TournamentReplacement = { matchId: string; playerOut: string; playerIn: string };
+
+// Whether a player still has a match to play in the bracket.
+export const stillPlaying = (nodes: TournamentNode[], playerId: string): boolean =>
+  nodes.some((n) => n.status !== 'completed' && (n.playerA === playerId || n.playerB === playerId));
 
 // A tournament waiting for the draw although its kickoff time has come.
 export function isPastKickoff(t: Pick<TournamentSummary, 'status' | 'kickoffAt'>, now = Date.now()): boolean {
@@ -290,7 +301,7 @@ const mapNode = (n: any, played?: PlayedMatch, pending?: PlayedMatch): Tournamen
 
 export async function fetchTournamentDetail(id: string): Promise<TournamentDetail> {
   if (DEMO) return demo.demoTournamentDetail(id);
-  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes, paceRes, sourceRes] = await Promise.all([
+  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes, paceRes, sourceRes, swapRes] = await Promise.all([
     supabase.from('tournaments').select(SUMMARY_COLUMNS).eq('id', id).single(),
     supabase
       .from('tournament_participants')
@@ -333,6 +344,8 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
     supabase.from('tournament_paces').select('player_id, round, wants_at').eq('tournament_id', id),
     // How each time was set (0035): on its own, so the page still loads before it's deployed.
     supabase.from('tournament_matches').select('id, time_source').eq('tournament_id', id),
+    // Seats given to another player (0036), the same way.
+    supabase.from('tournament_replacements').select('match_id, player_out, player_in').eq('tournament_id', id),
   ]);
   if (tRes.error) throw tRes.error;
   if (pRes.error) throw pRes.error;
@@ -406,6 +419,9 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
       ? []
       : (paceRes.data ?? []).map((p: any) => ({ playerId: p.player_id, round: p.round, at: p.wants_at ?? null })),
     paceLive: !paceRes.error,
+    replacements: swapRes.error
+      ? []
+      : (swapRes.data ?? []).map((r: any) => ({ matchId: r.match_id, playerOut: r.player_out, playerIn: r.player_in })),
   };
 }
 
@@ -516,4 +532,11 @@ export async function moveTournamentMatch(tournamentMatchId: string, at: string)
 export async function giveWalkover(tournamentMatchId: string, winnerId: string): Promise<void> {
   if (DEMO) return demo.demoGiveWalkover(tournamentMatchId, winnerId);
   await invoke('match-schedule', { action: 'walkover', tournamentMatchId, winnerId });
+}
+
+// Admins only (0036): a player already out of the tournament takes the seat
+// of one who can't go on, in this match. Results so far and ratings stay.
+export async function replaceTournamentPlayer(tournamentMatchId: string, outId: string, inId: string): Promise<void> {
+  if (DEMO) return demo.demoReplaceTournamentPlayer(tournamentMatchId, outId, inId);
+  await invoke('match-schedule', { action: 'replace', tournamentMatchId, outId, inId });
 }

@@ -27,6 +27,7 @@ import {
   tournamentResultConfirmed,
   tournamentResultDeclined,
   tournamentResultToConfirm,
+  playerReplaced,
   walkoverGiven,
 } from './messages.ts';
 
@@ -305,4 +306,46 @@ Deno.test('player pace: a time asked for a match with no time yet', () => {
       tag: 'match-time-t1',
     },
   );
+});
+
+Deno.test('a player replaced (0036): the one coming in, their opponent, the one going out', () => {
+  const t = { tournamentId: 't1', tournament: 'Last Serve of 2026', match: 'semifinal', replaced: 'Ana', replacement: 'Ben' };
+  const at = '2026-12-16T12:00:00Z'; // Wednesday 14:00 in Bucharest
+  const later = '2026-12-17T13:30:00Z'; // Thursday 15:30
+  const page = { url: '/tournaments/t1', tag: 'tournament-t1' };
+  // The match keeps its time.
+  assertEquals(playerReplaced({ ...t, opponent: 'Cris', at, asked: null }), {
+    replacement: {
+      title: "Last Serve of 2026: you're back in",
+      body: "You take Ana's place in the semifinal against Cris. It's on Wed 16 Dec, 14:00. Can't make it? Propose another time.",
+      ...page,
+    },
+    opponent: {
+      title: 'Last Serve of 2026: new opponent',
+      body: "Ana can't play your semifinal: Ben takes their place, still on Wed 16 Dec, 14:00.",
+      ...page,
+    },
+    replaced: {
+      title: 'Last Serve of 2026: Ben takes your place',
+      body: 'In the semifinal against Cris. Your results so far stay.',
+      ...page,
+    },
+  });
+  // A time the opponent asked for, now Ben's to answer: to move it, or for a match with no time.
+  assertEquals(
+    playerReplaced({ ...t, opponent: 'Cris', at, asked: { at: later, move: true } }).replacement.body,
+    "You take Ana's place in the semifinal against Cris. It's on Wed 16 Dec, 14:00; Cris asked to move it to Thu 17 Dec, 15:30: open Last Serve of 2026 to accept or decline.",
+  );
+  assertEquals(
+    playerReplaced({ ...t, opponent: 'Cris', at: null, asked: { at: later, move: false } }).replacement.body,
+    "You take Ana's place in the semifinal against Cris. Cris would like to play on Thu 17 Dec, 15:30: open Last Serve of 2026 to accept or suggest another time.",
+  );
+  // No time yet (it gets one, told as usual), and the opponent not known yet.
+  const none = playerReplaced({ ...t, opponent: 'Cris', at: null, asked: null });
+  assertEquals(none.replacement.body, "You take Ana's place in the semifinal against Cris.");
+  assertEquals(none.opponent?.body, "Ana can't play your semifinal: Ben takes their place.");
+  const tbd = playerReplaced({ ...t, opponent: null, at: null, asked: null });
+  assertEquals(tbd.replacement.body, "You take Ana's place in the semifinal. Your opponent is still to be decided.");
+  assertEquals(tbd.opponent, null);
+  assertEquals(tbd.replaced.body, 'In the semifinal. Your results so far stay.');
 });

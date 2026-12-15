@@ -59,13 +59,23 @@ export function placementLabel(lostRound: number | null, totalRounds: number, th
   return `Round ${lostRound}`;
 }
 
+// A player who couldn't go on and whose seat in a match went to another
+// (migration 0036): the round of that match, and its slot.
+export type Replaced = { playerId: string; round: number; slot: number };
+
 // From a completed single-elim bracket, determine every participant's finish.
 // A player loses one real match (byes don't count) on the way: where they
 // went out; the champion wins the final. The semifinal losers' third-place
 // match, when played, says which of them was third and which fourth (their
-// lostRound stays their semifinal). Returns one Placement per participant.
-export function computePlacements(nodes: BracketNode[], totalRounds: number): Placement[] {
+// lostRound stays their semifinal). A player whose seat went to someone else
+// (`replaced`) went out in that match's round, as if they'd lost it (the
+// third-place match counts as their semifinal); one who came back in after
+// going out finishes where they went out last. Returns one Placement per
+// participant.
+export function computePlacements(nodes: BracketNode[], totalRounds: number, replaced: Replaced[] = []): Placement[] {
   const finish = new Map<string, number | null>();
+  const reached = (playerId: string, round: number) =>
+    finish.set(playerId, Math.max(finish.get(playerId) ?? 0, round));
 
   for (const n of nodes) {
     if (n.status !== 'completed' || !n.winner) continue;
@@ -73,12 +83,12 @@ export function computePlacements(nodes: BracketNode[], totalRounds: number): Pl
     // Only real matches (two players) produce a loser; byes are skipped.
     if (n.playerA && n.playerB) {
       const loser = n.winner === n.playerA ? n.playerB : n.playerA;
-      finish.set(loser, n.round);
+      reached(loser, n.round);
     }
   }
-
-  const final = nodes.find((n) => n.round === totalRounds && !isThirdPlace(n.round, n.slot, totalRounds));
-  if (final?.winner) finish.set(final.winner, null); // champion overrides
+  for (const r of replaced) {
+    reached(r.playerId, isThirdPlace(r.round, r.slot, totalRounds) ? totalRounds - 1 : r.round);
+  }
 
   const third = new Map<string, ThirdPlaceFinish>();
   const match = nodes.find(
@@ -87,7 +97,12 @@ export function computePlacements(nodes: BracketNode[], totalRounds: number): Pl
   if (match) {
     third.set(match.winner!, 'won');
     third.set(match.winner === match.playerA ? match.playerB! : match.playerA!, 'lost');
+    // Both reached the semifinals (one may have come in from further back).
+    for (const p of third.keys()) reached(p, totalRounds - 1);
   }
+
+  const final = nodes.find((n) => n.round === totalRounds && !isThirdPlace(n.round, n.slot, totalRounds));
+  if (final?.winner) finish.set(final.winner, null); // champion overrides
 
   return [...finish.entries()].map(([playerId, lostRound]) => {
     const thirdPlace = third.get(playerId);

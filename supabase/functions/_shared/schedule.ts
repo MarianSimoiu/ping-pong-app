@@ -17,9 +17,10 @@ export type ScheduleRequest =
   | { action: 'propose' | 'move'; matchId: string; at: string }
   | { action: 'accept' | 'decline' | 'withdraw'; matchId: string }
   | { action: 'dates'; tournamentId: string; round: number; startsOn: string; endsOn: string }
-  | { action: 'walkover'; matchId: string; winnerId: string };
+  | { action: 'walkover'; matchId: string; winnerId: string }
+  | { action: 'replace'; matchId: string; outId: string; inId: string };
 
-export const ADMIN_ACTIONS = ['move', 'dates', 'walkover'] as const;
+export const ADMIN_ACTIONS = ['move', 'dates', 'walkover', 'replace'] as const;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -62,7 +63,14 @@ export function parseScheduleRequest(
     if (!winnerId) return { ok: false, error: 'Who goes through?' };
     return { ok: true, value: { action, matchId, winnerId } };
   }
-  return { ok: false, error: 'action must be pace, propose, accept, decline, withdraw, move, dates or walkover' };
+  if (action === 'replace') {
+    const outId = text(body.outId);
+    const inId = text(body.inId);
+    if (!outId) return { ok: false, error: "Who can't play?" };
+    if (!inId) return { ok: false, error: 'Who takes their place?' };
+    return { ok: true, value: { action, matchId, outId, inId } };
+  }
+  return { ok: false, error: 'action must be pace, propose, accept, decline, withdraw, move, dates, walkover or replace' };
 }
 
 // When a player would like to play a match (migration 0034): `at`, or as
