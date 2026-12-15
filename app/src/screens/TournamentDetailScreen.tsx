@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BracketTree } from '@/components/BracketTree';
 import { Countdown } from '@/components/Countdown';
 import { DateTimeField } from '@/components/DateTimeField';
-import { ManageMatchSheet, PaceSheet, ProposeTimeSheet } from '@/components/MatchSheets';
+import { LeaveTournamentSheet, ManageMatchSheet, PaceSheet, ProposeTimeSheet } from '@/components/MatchSheets';
 import { PlayerName } from '@/components/PlayerLink';
 import { PotRules, PotsList, withYou } from '@/components/PotsList';
 import {
@@ -36,6 +36,7 @@ import {
   formatDayRange,
   formatMatchTime,
   isOverdue,
+  matchTimeInText,
   paceDayLabel,
   paceDays,
   pickableDays,
@@ -44,8 +45,10 @@ import {
 } from '@/lib/schedule';
 import {
   answerMatchTime,
+  answerTournamentPlaceOffer,
   approachOf,
   cancelTournament,
+  cancelTournamentPlaceOffer,
   fetchTournamentDetail,
   finalOf,
   hasNextMatch,
@@ -57,10 +60,10 @@ import {
   rescheduleTournament,
   roundDaysShown,
   scoreLine,
+  seatCandidates,
   setTournamentPace,
   sideAWon,
   startTournamentNow,
-  stillPlaying,
   thirdPlaces,
   withdrawFromTournament,
   type Pace,
@@ -165,8 +168,11 @@ type Busy =
   | 'takeBack'
   | 'confirmResult'
   | 'declineResult'
+  | 'cancelPlace'
+  | 'acceptPlace'
+  | 'declinePlace'
   | null;
-type Sheet = { kind: 'propose' | 'manage'; nodeId: string } | null;
+type Sheet = { kind: 'propose' | 'manage' | 'leave'; nodeId: string } | null;
 // Choosing when to play (0034): joining, your first match, your next match,
 // or confirming a result that takes you to another match.
 type PaceAsk =
@@ -290,8 +296,20 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     );
   }
 
-  const { tournament, participants, nodes, nameById, totalRounds, rounds: roundDays, table, paces, paceLive, replacements } =
-    detail;
+  const {
+    tournament,
+    participants,
+    nodes,
+    nameById,
+    totalRounds,
+    rounds: roundDays,
+    table,
+    paces,
+    paceLive,
+    replacements,
+    withdrawals,
+    placeOffers,
+  } = detail;
   // "AUTUMN OPEN 2026" on its trophy and medals: the year it ended, or (before
   // that) the year of its kickoff. Their look goes by the month it kicks off.
   const letteredAt = tournament.endedAt ?? tournament.kickoffAt ?? tournament.createdAt;
@@ -391,12 +409,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
   // the match waits for its other player.
   const canManage = (node: TournamentNode) =>
     isAdmin && tournament.status === 'active' && node.status !== 'completed' && (!!node.playerA || !!node.playerB);
-  // Who could take a seat (0036): the tournament's players with no match left to play.
-  const seatCandidates = (node: TournamentNode) =>
-    participants
-      .filter((p) => p.playerId !== node.playerA && p.playerId !== node.playerB && !stillPlaying(nodes, p.playerId))
-      .map((p) => ({ id: p.playerId, name: p.name }))
-      .sort((x, y) => x.name.localeCompare(y.name));
+  // Who could take a seat (0036, 0037): the tournament's players with no match left to play.
+  const candidatesFor = (node: TournamentNode) => seatCandidates(participants, nodes, node);
+  // An ask to take my place in this match, still open (0037).
+  const myAskFor = (node: TournamentNode) =>
+    placeOffers.find((o) => o.fromPlayer === meId && o.matchId === node.id) ?? null;
 
   function onMatchPress(node: TournamentNode) {
     if (canManage(node)) {
@@ -612,6 +629,22 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
 
   function renderMyPath() {
     if (!meId) return null;
+    // Withdrew (0037): out, whatever is left goes as walkovers.
+    if (withdrawals.includes(meId)) {
+      const seat = nodes.find((n) => n.status !== 'completed' && (n.playerA === meId || n.playerB === meId));
+      return (
+        <View style={styles.card} testID="my-withdrawn">
+          <Text style={styles.cardTitle}>🏳️ You withdrew</Text>
+          <Text style={styles.cardText}>
+            You're out of {tournament.name}.
+            {seat
+              ? ` Whoever comes through to your ${matchNoun(seat.round, totalRounds, seat.slot)} goes on without playing.`
+              : ''}{' '}
+            Your results so far stay.
+          </Text>
+        </View>
+      );
+    }
     const path = myPath(nodes, meId, totalRounds, replacements);
     if (!path || path.kind === 'won') return null;
     if (path.kind === 'replaced') {
@@ -785,6 +818,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
               'secondary',
             )}
           {ready && button('Record result', () => onNodePress(node), null)}
+          {!result && renderLeave(node)}
         </View>
       );
     }
@@ -838,8 +872,111 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             )}
           </>
         )}
+        {renderLeave(path.node)}
       </View>
     );
+  }
+
+  // Can't play your next match (0037): an ask you made for someone to take
+  // your place, waiting for them; and the way to ask one, or to withdraw.
+  function renderLeave(node: TournamentNode) {
+    const ask = myAskFor(node);
+    return (
+      <>
+        {ask && (
+          <View style={styles.proposal} testID="place-asked">
+            <Text style={styles.proposalText}>
+              🔁 You asked <PlayerName playerId={ask.toPlayer} name={nameOf(ask.toPlayer, '')} style={styles.strong} /> to
+              take your place. Waiting for them to accept or decline; until then nothing changes.
+            </Text>
+            {button(
+              'Take it back',
+              () => run('cancelPlace', () => cancelTournamentPlaceOffer(node.id)),
+              'cancelPlace',
+              'secondary',
+            )}
+          </View>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setActionError(null);
+            setSheet({ kind: 'leave', nodeId: node.id });
+          }}
+          disabled={busy !== null}
+          style={styles.leaveLink}
+          testID="cant-play"
+        >
+          <Text style={styles.leaveLinkText}>Can't play?</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+  // Asks to take someone's place (0037), for the player asked: what it means,
+  // then accept (confirmed first) or decline.
+  function renderOffers() {
+    if (!meId) return null;
+    const open = placeOffers
+      .filter((o) => o.toPlayer === meId)
+      .map((o) => ({ o, node: nodes.find((n) => n.id === o.matchId) }))
+      .filter(
+        (x): x is { o: (typeof placeOffers)[number]; node: TournamentNode } =>
+          !!x.node && x.node.status !== 'completed' && (x.node.playerA === x.o.fromPlayer || x.node.playerB === x.o.fromPlayer),
+      );
+    return open.map(({ o, node }) => {
+      const from = nameOf(o.fromPlayer, '');
+      const opponent = node.playerA === o.fromPlayer ? node.playerB : node.playerA;
+      const match = matchNoun(node.round, totalRounds, node.slot);
+      const against = opponent ? ` against ${nameOf(opponent, '')}` : '';
+      const when = node.scheduledAt ? ` ${matchTimeInText(node.scheduledAt, clock)}` : '';
+      async function accept() {
+        const ok = await confirmAction(
+          `Take ${from}'s place?`,
+          `You play the ${match}${against}${when}, and on from there if you win. ${from} is out of ${tournament.name} then. Every result so far and everyone's rating stay as they are.`,
+          'Take their place',
+        );
+        if (ok) run('acceptPlace', () => answerTournamentPlaceOffer(node.id, o.fromPlayer, true));
+      }
+      return (
+        <View key={`${o.matchId}-${o.fromPlayer}`} style={[styles.card, styles.cardHighlight]} testID="place-offer">
+          <Text style={styles.cardKicker}>Asked to take a place</Text>
+          <Text style={styles.cardTitle}>
+            <PlayerName playerId={o.fromPlayer} name={from} /> asks you to play for them
+          </Text>
+          <Text style={styles.cardText}>
+            {from} can't play their {match}
+            {opponent ? (
+              <>
+                {' '}
+                against <PlayerName playerId={opponent} name={nameOf(opponent, '')} style={styles.strong} />
+              </>
+            ) : (
+              ' (their opponent is still to be decided)'
+            )}
+            {node.scheduledAt ? (
+              <>
+                {' '}
+                <Text style={styles.strong}>{matchTimeInText(node.scheduledAt, clock)}</Text>
+              </>
+            ) : null}
+            . If you accept, you take their place: you play it, and on from there if you win. Results so far and
+            ratings stay as they are.
+          </Text>
+          <View style={styles.buttonRow}>
+            <View style={{ flex: 1 }}>{button('Take their place', accept, 'acceptPlace')}</View>
+            <View style={{ flex: 1 }}>
+              {button(
+                'Decline',
+                () => run('declinePlace', () => answerTournamentPlaceOffer(node.id, o.fromPlayer, false)),
+                'declinePlace',
+                'secondary',
+              )}
+            </View>
+          </View>
+        </View>
+      );
+    });
   }
 
   // A result waiting to be confirmed, on the player's own match card: theirs
@@ -1133,7 +1270,10 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
             const noun = matchNoun(n.round, totalRounds, n.slot);
             const ready = n.status === 'ready' && !!n.playerA && !!n.playerB;
             const players = [n.playerA, n.playerB].filter((id): id is string => !!id);
+            // Who withdrew (0037) won't play it: no time wish, just that.
+            const out = players.filter((id) => withdrawals.includes(id));
             const choices = players
+              .filter((id) => !out.includes(id))
               .map((id) => [id, approachLabel(n, id)] as const)
               .filter(([, label]) => label);
             return (
@@ -1147,6 +1287,11 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
                 {choices.map(([id, label]) => (
                   <Text key={id} style={styles.upChoice}>
                     {nameOf(id, '?')}: {label}
+                  </Text>
+                ))}
+                {out.map((id) => (
+                  <Text key={`out-${id}`} style={styles.upChoice} testID="upcoming-withdrawn">
+                    🏳️ {id === meId ? 'You' : nameOf(id, '?')} withdrew: whoever comes through goes on without playing.
                   </Text>
                 ))}
                 {isAdmin && (
@@ -1194,6 +1339,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     return (
       <>
         {tournament.status === 'completed' ? renderPodium() : renderPrizes()}
+        {tournament.status === 'active' && renderOffers()}
         {tournament.status === 'active' && renderMyPath()}
         {actionError && <Text style={styles.actionError}>{actionError}</Text>}
         {renderOverdue()}
@@ -1235,6 +1381,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           canPress={(node) => canManage(node) || (node.status === 'ready' && !node.pending && canRecord(node))}
           // A time asked for and not agreed yet: the organizer and the two players only.
           canSeeAsk={(node) => isAdmin || (!!meId && (node.playerA === meId || node.playerB === meId))}
+          withdrawn={withdrawals}
           onPressMatch={onMatchPress}
           startRound={playing.length > 0 ? Math.min(...playing) : 1}
         />
@@ -1249,15 +1396,22 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
     );
   }
 
-  // Seats given to another player (0036), for everyone: who's in for whom.
+  // Seats given to another player (0036), and who withdrew (0037), for
+  // everyone: who's in for whom, and who's out.
   function renderReplacements() {
     const shown = replacements
       .map((r) => ({ r, node: nodes.find((n) => n.id === r.matchId) }))
       .filter((x): x is { r: TournamentReplacement; node: TournamentNode } => !!x.node)
       .sort((x, y) => x.node.round - y.node.round || x.node.slot - y.node.slot);
-    if (shown.length === 0) return null;
+    if (shown.length === 0 && withdrawals.length === 0) return null;
     return (
       <View style={styles.swaps}>
+        {withdrawals.map((id) => (
+          <Text key={`left-${id}`} style={styles.swapText} testID="withdrawal-note">
+            🏳️ {id === meId ? 'You' : <PlayerName playerId={id} name={nameOf(id, '')} style={styles.strong} />} withdrew
+            from the tournament.
+          </Text>
+        ))}
         {shown.map(({ r, node }) => (
           <Text key={`${r.matchId}-${r.playerOut}`} style={styles.swapText} testID="replacement-note">
             🔁{' '}
@@ -1319,6 +1473,21 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           onDone={sheetDone}
         />
       )}
+      {sheet?.kind === 'leave' && sheetNode && meId && sheetNode.status !== 'completed' && (
+        <LeaveTournamentSheet
+          node={sheetNode}
+          meId={meId}
+          tournamentId={tournamentId}
+          tournamentName={tournament.name}
+          matchName={matchNoun(sheetNode.round, totalRounds, sheetNode.slot)}
+          nameOf={(id) => nameOf(id, 'TBD')}
+          candidates={candidatesFor(sheetNode)}
+          asked={myAskFor(sheetNode)?.toPlayer ?? null}
+          thirdPlaceNext={sheetNode.round === totalRounds - 1 && nodes.some((n) => isThirdPlace(n, totalRounds))}
+          onDismiss={closeSheet}
+          onDone={sheetDone}
+        />
+      )}
       {sheet?.kind === 'manage' && sheetNode && canManage(sheetNode) && (
         <ManageMatchSheet
           node={sheetNode}
@@ -1328,7 +1497,7 @@ export function TournamentDetailScreen({ route, navigation }: TournamentsStackSc
           table={table}
           nameOf={(id) => nameOf(id, '?')}
           matchName={matchNoun(sheetNode.round, totalRounds, sheetNode.slot)}
-          candidates={seatCandidates(sheetNode)}
+          candidates={candidatesFor(sheetNode)}
           onRecord={() => {
             setSheet(null);
             onNodePress(sheetNode);
@@ -1405,6 +1574,9 @@ function createStyles(colors: Colors, dark = false) {
     lateName: { color: colors.text, fontSize: 15, fontWeight: '600' },
     lateMeta: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
     scheduleHint: { color: colors.textMuted, fontSize: 13, lineHeight: 19, marginBottom: spacing.xs },
+    // "Can't play?" (0037): quiet, under the match's own buttons.
+    leaveLink: { alignSelf: 'center', paddingVertical: spacing.xs, paddingHorizontal: spacing.md },
+    leaveLinkText: { color: colors.textMuted, fontSize: 14, fontWeight: '600', textDecorationLine: 'underline' },
     swaps: { gap: spacing.xs, marginTop: spacing.sm },
     swapText: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
     dateField: { flex: 1, gap: spacing.xs },

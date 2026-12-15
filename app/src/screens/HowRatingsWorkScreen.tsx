@@ -285,11 +285,16 @@ export function HowRatingsWorkScreen() {
             organizer records counts straight away.
           </P>
           <P>
-            If you can't go on (you're ill, say), a player already out of the same tournament can{' '}
-            <B>take your place</B> in your next match, when you both agree: the organizer makes the
-            swap. Every result so far and everyone's rating stay as they are, and the match keeps its
-            time. You finish where you left, as if you'd lost that match; the player who came in goes
-            as far as they get.
+            If you can't go on (you're ill, say), tap <B>Can't play?</B> on your match. A player
+            already out of the same tournament can <B>take your place</B>: you ask them, and nothing
+            changes until they accept (the organizer can also make the swap). Every result so far and
+            everyone's rating stay as they are, and the match keeps its time. You finish where you
+            left, as if you'd lost that match; the player who came in goes as far as they get.
+          </P>
+          <P>
+            Or <B>withdraw</B>: whoever you'd play next goes through without playing (a walkover,
+            also in the third-place match if you leave in the semifinals). Your results so far and
+            your rating stay; you finish where you left.
           </P>
           <P>
             <B>Season points</B> are a separate ranking (the Season points tab), earned only by how

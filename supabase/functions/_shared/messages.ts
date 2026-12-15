@@ -436,6 +436,102 @@ export function playerReplaced(o: {
   };
 }
 
+// --- Leaving a tournament (migration 0037): a player gives their place to one
+// already knocked out of it, who has to accept first, or withdraws.
+
+// To the player asked to take someone's place. `opponent` null: not known
+// yet; `at` null: no time yet.
+export function placeOffered(o: {
+  tournamentId: string;
+  tournament: string;
+  match: string;
+  from: string;
+  opponent: string | null;
+  at: string | null;
+}): PushMessage {
+  const against = o.opponent ? ` against ${o.opponent}` : '';
+  const when = o.at ? ` on ${clubTime(o.at)}` : '';
+  return {
+    title: `${o.from} asks you to take their place`,
+    body: `${o.from} can't play their ${o.match}${against}${when}. Open ${o.tournament} to accept or decline.`,
+    url: tournamentPage(o.tournamentId),
+    tag: `place-${o.tournamentId}`,
+  };
+}
+
+// To the player asked, once the ask is off: taken back, or the player who
+// asked withdrew or lost their seat some other way.
+export function placeOfferOff(o: { tournamentId: string; tournament: string; match: string; from: string }): PushMessage {
+  return {
+    title: `${o.tournament}: ${o.from}'s ask is off`,
+    body: `You don't need to take ${o.from}'s place in the ${o.match} any more.`,
+    url: tournamentPage(o.tournamentId),
+    tag: `place-${o.tournamentId}`,
+  };
+}
+
+// To the player who asked, when the player asked declines, or `taken`: took
+// another player's place first.
+export function placeDeclined(o: { tournamentId: string; tournament: string; to: string; taken: boolean }): PushMessage {
+  return {
+    title: `${o.tournament}: ${o.to} can't take your place`,
+    body: o.taken
+      ? `${o.to} took another player's place. Ask someone else, or withdraw.`
+      : `${o.to} declined. Ask someone else, or withdraw.`,
+    url: tournamentPage(o.tournamentId),
+    tag: `place-${o.tournamentId}`,
+  };
+}
+
+// To the admins when a player takes another's place because they asked.
+export function placeTaken(o: {
+  tournamentId: string;
+  tournament: string;
+  match: string;
+  from: string;
+  to: string;
+  opponent: string | null;
+}): PushMessage {
+  return {
+    title: `${o.tournament}: ${o.to} takes ${o.from}'s place`,
+    body: `In the ${o.match}${o.opponent ? ` against ${o.opponent}` : ''}: ${o.from} asked and ${o.to} accepted.`,
+    url: tournamentPage(o.tournamentId),
+    tag: `tournament-${o.tournamentId}`,
+  };
+}
+
+// To the player who goes through because their opponent withdrew (when they
+// did, or when this player came through to them).
+export function withdrawalWalkover(o: { tournamentId: string; tournament: string; match: string; withdrawn: string }): PushMessage {
+  // Nothing to go through to after the final or the third-place match.
+  const last = o.match === 'final' || o.match === THIRD_PLACE_MATCH;
+  return {
+    title: last ? `${o.tournament}: walkover to you` : `${o.tournament}: you go through`,
+    body: `${o.withdrawn} withdrew from the tournament: your ${o.match} is a walkover to you.`,
+    url: tournamentPage(o.tournamentId),
+    tag: `tournament-${o.tournamentId}`,
+  };
+}
+
+// To the admins when a player withdraws: `opponent` goes through now (null:
+// not known yet, whoever comes through will).
+export function playerWithdrew(o: {
+  tournamentId: string;
+  tournament: string;
+  player: string;
+  match: string;
+  opponent: string | null;
+}): PushMessage {
+  return {
+    title: `${o.tournament}: ${o.player} withdrew`,
+    body: o.opponent
+      ? `${o.opponent} gets the ${o.match} as a walkover.`
+      : `Whoever comes through to their ${o.match} gets it as a walkover.`,
+    url: tournamentPage(o.tournamentId),
+    tag: `tournament-${o.tournamentId}`,
+  };
+}
+
 // To the registered players when an admin moves the kickoff.
 export function tournamentRescheduled(o: { tournamentId: string; tournament: string }): PushMessage {
   return {

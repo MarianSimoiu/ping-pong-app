@@ -66,6 +66,9 @@ export type BracketTreeProps = {
   // Who sees a time asked for and not agreed yet (0035): the organizer and the
   // two players. Nobody, when not given.
   canSeeAsk?: (node: TournamentNode) => boolean;
+  // Players who withdrew (0037): flagged where they're still waiting for an
+  // opponent and where they lost on it.
+  withdrawn?: string[];
   onPressMatch: (node: TournamentNode) => void;
   // The round to show first: the one being played.
   startRound: number;
@@ -573,6 +576,7 @@ function MatchBox({
   avatarOf,
   canPress,
   canSeeAsk,
+  withdrawn,
   onPressMatch,
   styles,
   width,
@@ -590,8 +594,13 @@ function MatchBox({
       : null;
   const pressable = canPress(node);
   const fallback = node.status === 'pending' ? 'TBD' : 'Bye';
+  // 🏳️ after a player who withdrew, in the match they left (0037).
+  const withdrewHere = (id: string | null) =>
+    !!id && !!withdrawn?.includes(id) && (node.status !== 'completed' || (node.walkover && node.winnerId !== id));
   const nameA = nameOf(node.playerA, fallback);
   const nameB = nameOf(node.playerB, fallback);
+  const saidA = withdrewHere(node.playerA) ? `${nameA} (withdrew)` : nameA;
+  const saidB = withdrewHere(node.playerB) ? `${nameB} (withdrew)` : nameB;
   const winner = nameOf(node.winnerId, '');
 
   // Between the two players: the score once it's played (⏳ while the other
@@ -603,7 +612,8 @@ function MatchBox({
     said = `${winner} won ${score}`;
   } else if (node.walkover) {
     middle = <Text style={styles.midMuted}>Walkover</Text>;
-    said = `${winner} won on a walkover`;
+    // Nobody's when both players withdrew (0037).
+    said = node.winnerId ? `${winner} won on a walkover` : 'not played: both withdrew';
   } else if (node.pending) {
     const aWon = sideAWon(node.pending.games);
     const waiting = scoreLine(node.pending.games, aWon);
@@ -659,6 +669,7 @@ function MatchBox({
       <Side
         id={node.playerA}
         name={nameA}
+        withdrew={withdrewHere(node.playerA)}
         avatarUrl={avatarOf(node.playerA)}
         isWinner={!!node.winnerId && node.winnerId === node.playerA}
         isMe={!!meId && node.playerA === meId}
@@ -669,7 +680,7 @@ function MatchBox({
       {pressable ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={[`${nameA} v ${nameB}`, said].filter(Boolean).join(', ')}
+          accessibilityLabel={[`${saidA} v ${saidB}`, said].filter(Boolean).join(', ')}
           onPress={() => onPressMatch(node)}
           hitSlop={{ top: 4, bottom: 4 }}
           style={styles.mid}
@@ -677,13 +688,14 @@ function MatchBox({
           {between}
         </Pressable>
       ) : (
-        <View style={styles.mid} accessibilityLabel={[`${nameA} v ${nameB}`, said].filter(Boolean).join(', ')}>
+        <View style={styles.mid} accessibilityLabel={[`${saidA} v ${saidB}`, said].filter(Boolean).join(', ')}>
           {between}
         </View>
       )}
       <Side
         id={node.playerB}
         name={nameB}
+        withdrew={withdrewHere(node.playerB)}
         avatarUrl={avatarOf(node.playerB)}
         isWinner={!!node.winnerId && node.winnerId === node.playerB}
         isMe={!!meId && node.playerB === meId}
@@ -701,6 +713,7 @@ function MatchBox({
 function Side({
   id,
   name,
+  withdrew = false,
   avatarUrl,
   isWinner,
   isMe,
@@ -710,6 +723,7 @@ function Side({
 }: {
   id: string | null;
   name: string;
+  withdrew?: boolean; // 0037: shown with a white flag
   avatarUrl: string | null;
   isWinner: boolean;
   isMe: boolean;
@@ -722,6 +736,7 @@ function Side({
       {id ? <Avatar uri={avatarUrl} name={name} size={AVATAR} playerId={id} /> : <View style={styles.avatarEmpty} />}
       <Text style={[styles.name, isMe && styles.nameMe, isWinner && styles.nameWinner]} numberOfLines={1}>
         {withYou(name, isMe)}
+        {withdrew ? ' 🏳️' : ''}
       </Text>
       {points.length > 0 && (
         <View style={[styles.points, waiting && styles.pointsWaiting]}>

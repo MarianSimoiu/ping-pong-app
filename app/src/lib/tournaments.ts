@@ -137,6 +137,13 @@ export async function tournamentPaceLive(): Promise<boolean> {
   return !error;
 }
 
+// Whether the server lets players leave tournaments themselves yet (0037).
+export async function tournamentLeaveLive(): Promise<boolean> {
+  if (DEMO) return true;
+  const { error } = await supabase.from('tournament_withdrawals').select('player_id').limit(1);
+  return !error;
+}
+
 // When a player would like to play a match (migration 0034): at a time, or as
 // soon as possible (null).
 export type Pace = { at: string | null };
@@ -184,7 +191,16 @@ export type TournamentDetail = {
   // Seats given to another player (0036): one per seat, its first player and
   // who has it now.
   replacements: TournamentReplacement[];
+  // Players who withdrew (0037): out, their opponents through without playing.
+  withdrawals: string[];
+  // Open asks to take a player's place (0037): only the signed-in player's
+  // own, made or received.
+  placeOffers: PlaceOffer[];
 };
+
+// A player who can't go on asking one already out of the tournament to take
+// their seat in a match (migration 0037), until they accept or decline.
+export type PlaceOffer = { matchId: string; fromPlayer: string; toPlayer: string };
 
 // A player who couldn't go on, and the player already out of the tournament
 // who took their seat in a match (migration 0036).
@@ -193,6 +209,19 @@ export type TournamentReplacement = { matchId: string; playerOut: string; player
 // Whether a player still has a match to play in the bracket.
 export const stillPlaying = (nodes: TournamentNode[], playerId: string): boolean =>
   nodes.some((n) => n.status !== 'completed' && (n.playerA === playerId || n.playerB === playerId));
+
+// Who could take a seat in `node` (0036, 0037): the tournament's players with
+// no match left to play, by name.
+export function seatCandidates(
+  participants: { playerId: string; name: string }[],
+  nodes: TournamentNode[],
+  node: TournamentNode,
+): { id: string; name: string }[] {
+  return participants
+    .filter((p) => p.playerId !== node.playerA && p.playerId !== node.playerB && !stillPlaying(nodes, p.playerId))
+    .map((p) => ({ id: p.playerId, name: p.name }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+}
 
 // A tournament waiting for the draw although its kickoff time has come.
 export function isPastKickoff(t: Pick<TournamentSummary, 'status' | 'kickoffAt'>, now = Date.now()): boolean {
@@ -301,7 +330,7 @@ const mapNode = (n: any, played?: PlayedMatch, pending?: PlayedMatch): Tournamen
 
 export async function fetchTournamentDetail(id: string): Promise<TournamentDetail> {
   if (DEMO) return demo.demoTournamentDetail(id);
-  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes, paceRes, sourceRes, swapRes] = await Promise.all([
+  const [tRes, pRes, liveRes, nRes, rRes, tableRes, gamesRes, paceRes, sourceRes, swapRes, leftRes, askRes] = await Promise.all([
     supabase.from('tournaments').select(SUMMARY_COLUMNS).eq('id', id).single(),
     supabase
       .from('tournament_participants')
@@ -346,6 +375,9 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
     supabase.from('tournament_matches').select('id, time_source').eq('tournament_id', id),
     // Seats given to another player (0036), the same way.
     supabase.from('tournament_replacements').select('match_id, player_out, player_in').eq('tournament_id', id),
+    // Who withdrew, and the asks to take a place that are the player's own (0037).
+    supabase.from('tournament_withdrawals').select('player_id').eq('tournament_id', id),
+    supabase.from('tournament_place_offers').select('match_id, from_player, to_player').eq('tournament_id', id),
   ]);
   if (tRes.error) throw tRes.error;
   if (pRes.error) throw pRes.error;
@@ -422,6 +454,10 @@ export async function fetchTournamentDetail(id: string): Promise<TournamentDetai
     replacements: swapRes.error
       ? []
       : (swapRes.data ?? []).map((r: any) => ({ matchId: r.match_id, playerOut: r.player_out, playerIn: r.player_in })),
+    withdrawals: leftRes.error ? [] : (leftRes.data ?? []).map((r: any) => r.player_id),
+    placeOffers: askRes.error
+      ? []
+      : (askRes.data ?? []).map((r: any) => ({ matchId: r.match_id, fromPlayer: r.from_player, toPlayer: r.to_player })),
   };
 }
 
@@ -539,4 +575,30 @@ export async function giveWalkover(tournamentMatchId: string, winnerId: string):
 export async function replaceTournamentPlayer(tournamentMatchId: string, outId: string, inId: string): Promise<void> {
   if (DEMO) return demo.demoReplaceTournamentPlayer(tournamentMatchId, outId, inId);
   await invoke('match-schedule', { action: 'replace', tournamentMatchId, outId, inId });
+}
+
+// The signed-in player leaves a tournament they're playing in (0037): whoever
+// they'd play next goes through without playing.
+export async function forfeitTournament(tournamentId: string): Promise<void> {
+  if (DEMO) return demo.demoForfeitTournament(tournamentId);
+  await invoke('match-schedule', { action: 'forfeit', tournamentId });
+}
+
+// The signed-in player asks `toId` (already out of the tournament) to take
+// their seat in this match (0037); nothing changes until they accept.
+export async function offerTournamentPlace(tournamentMatchId: string, toId: string): Promise<void> {
+  if (DEMO) return demo.demoOfferPlace(tournamentMatchId, toId);
+  await invoke('match-schedule', { action: 'offer_place', tournamentMatchId, toId });
+}
+
+// ...and takes that ask back.
+export async function cancelTournamentPlaceOffer(tournamentMatchId: string): Promise<void> {
+  if (DEMO) return demo.demoCancelPlaceOffer(tournamentMatchId);
+  await invoke('match-schedule', { action: 'cancel_place', tournamentMatchId });
+}
+
+// The player asked takes `fromId`'s seat in this match, or declines.
+export async function answerTournamentPlaceOffer(tournamentMatchId: string, fromId: string, accept: boolean): Promise<void> {
+  if (DEMO) return demo.demoAnswerPlaceOffer(tournamentMatchId, fromId, accept);
+  await invoke('match-schedule', { action: accept ? 'accept_place' : 'decline_place', tournamentMatchId, fromId });
 }

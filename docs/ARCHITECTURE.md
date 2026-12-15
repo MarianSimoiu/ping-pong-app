@@ -199,6 +199,31 @@ third-place match as their semifinal); a player who came back in finishes
 where they went out last (`computePlacements`). The new player, their
 opponent and the player going out are told.
 
+**Leaving a tournament** (`0037_leave_tournament.sql`): players do it
+themselves too, from **Can't play?** on their match card (`LeaveTournamentSheet`).
+They can ask a knocked-out player of the tournament to take their place
+(`offer_tournament_place`, one open ask per seat in `tournament_place_offers`,
+which only its two players can read): nothing changes until that player
+accepts (`answer_tournament_place_offer`), and then the seat changes hands
+through the same `give_tournament_seat` as the organizer's replace, except
+that the time stays as it was agreed rather than becoming the organizer's.
+The player asked can decline and the asker can take it back
+(`cancel_tournament_place_offer`); an ask goes when its match is decided
+(trigger) or the seat or the player asked is taken some other way. Or they
+withdraw (`forfeit_tournament`, kept in `tournament_withdrawals`):
+`settle_withdrawals` gives every ready match with a withdrawn player to the
+other one as a walkover, at once or the moment the opponent is known: 0018's
+trigger runs it before giving matches their times, so it catches a result, a
+confirmation, a walkover or the third-place match filling alike (a semifinal
+left that way takes the third-place match with it; both semifinal losers gone,
+nobody is third). Not while a result waits to be confirmed. These walkovers
+are flagged `withdrawal_announced = false` until `announceWithdrawals` tells
+the player who went through, after each action that can cause one. All of it
+goes through `match-schedule` (`forfeit`, `offer_place`, `cancel_place`,
+`accept_place`, `decline_place`); the organizers are told about withdrawals
+and agreed swaps. A player who withdrew can come back by taking someone's
+place.
+
 **When matches are played** (`0018_match_schedule.sql`; since 0034 the
 players choose, above). At the draw,
 `tournament_rounds` gives each round a day (one per weekday from the next

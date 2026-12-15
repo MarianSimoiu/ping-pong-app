@@ -33,7 +33,7 @@ import {
 import { afterResponse, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
-import { announceSchedules, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
+import { announceSchedules, announceWithdrawals, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
 import { awardSeasonPoints } from '../_shared/season.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -219,8 +219,10 @@ Deno.serve(async (req) => {
     // A tier promotion for either player.
     await afterResponse(announceRewards(admin, [match.player_a, match.player_b]));
     if (tournament) {
-      // The winner's next match time; season points if that was the final.
+      // The winner's next match time (or walkover, when the next opponent
+      // withdrew: 0037); season points if that was the last match.
       await afterResponse(announceSchedules(admin, tournament.id));
+      await afterResponse(announceWithdrawals(admin, tournament.id));
       await awardSeasonPoints(admin, tournament.id);
     }
 

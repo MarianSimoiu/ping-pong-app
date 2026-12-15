@@ -21,7 +21,7 @@ import { tournamentResultByOrganizer, tournamentResultToConfirm } from '../_shar
 import { afterResponse, notifyEach, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
-import { announceSchedules, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
+import { announceSchedules, announceWithdrawals, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
 import { awardSeasonPoints } from '../_shared/season.ts';
 import { computeRatingUpdate, roundRating, type RatingRow } from '../_shared/engine.ts';
 
@@ -209,9 +209,11 @@ Deno.serve(async (req) => {
       }),
     });
     await afterResponse(notifyEach(admin, [told(node.player_a, node.player_b), told(node.player_b, node.player_a)]));
-    // A tier promotion for either player; the winner's next match time.
+    // A tier promotion for either player; the winner's next match time, or
+    // their walkover when the next opponent withdrew (0037).
     await afterResponse(announceRewards(admin, [node.player_a, node.player_b]));
     await afterResponse(announceSchedules(admin, tournament.id));
+    await afterResponse(announceWithdrawals(admin, tournament.id));
 
     // If that result finished the tournament, award WTA-style season points.
     const seasonPointsAwarded = await awardSeasonPoints(admin, tournament.id);

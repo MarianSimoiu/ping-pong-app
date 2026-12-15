@@ -1,7 +1,7 @@
 // Season points for a finished tournament: every player's placement from the
 // bracket (points.ts), stored by the award_season_points RPC. Used when the
-// final is recorded (submit-tournament-match) or given as a walkover
-// (match-schedule).
+// last match is recorded (submit-tournament-match, confirm-match) or given as
+// a walkover: by the organizer, or because a player withdrew (match-schedule).
 
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
