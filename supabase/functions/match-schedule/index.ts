@@ -50,14 +50,22 @@ import {
 import { afterResponse, notifyEach, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
-import { ADMIN_ACTIONS, announceSchedules, announceWithdrawals, parseScheduleRequest } from '../_shared/schedule.ts';
+import {
+  ADMIN_ACTIONS,
+  announceDecidedAsks,
+  announceSchedules,
+  announceWithdrawals,
+  asksIn,
+  parseScheduleRequest,
+  type PlaceAsk,
+} from '../_shared/schedule.ts';
 import { awardSeasonPoints } from '../_shared/season.ts';
 import { errorMessage, isRuleError } from '../_shared/tournaments.ts';
 
 const refused = (error: unknown) => jsonResponse({ error: errorMessage(error) }, isRuleError(error) ? 400 : 500);
 
 type Note = { playerId: string; message: PushMessage };
-type Ask = { match_id: string; from_player: string; to_player: string };
+type Ask = PlaceAsk;
 
 async function namesOf(admin: SupabaseClient, ids: (string | null)[]): Promise<Map<string, string>> {
   const wanted = [...new Set(ids.filter((id): id is string => !!id))];
@@ -70,16 +78,6 @@ async function namesOf(admin: SupabaseClient, ids: (string | null)[]): Promise<M
 async function adminsBut(admin: SupabaseClient, skip: string[]): Promise<string[]> {
   const { data } = await admin.from('admins').select('player_id');
   return (data ?? []).map((r: { player_id: string }) => r.player_id).filter((id: string) => !skip.includes(id));
-}
-
-// The open asks to take a place in a tournament (0037).
-async function asksIn(admin: SupabaseClient, tournamentId: string): Promise<Ask[]> {
-  const { data, error } = await admin
-    .from('tournament_place_offers')
-    .select('match_id, from_player, to_player')
-    .eq('tournament_id', tournamentId);
-  if (error) throw error;
-  return (data ?? []) as Ask[];
 }
 
 Deno.serve(async (req) => {
@@ -170,6 +168,8 @@ Deno.serve(async (req) => {
           notifyEach(admin, notes),
           announceWithdrawals(admin, a.tournamentId).then((through) => announceRewards(admin, [...through, playerId])),
           announceSchedules(admin, a.tournamentId),
+          // Others' asks for the matches that just went as walkovers.
+          announceDecidedAsks(admin, a.tournamentId, asks.filter((o) => o.from_player !== playerId)),
         ]),
       );
       // A walkover in the last match finishes the tournament.
@@ -242,6 +242,7 @@ Deno.serve(async (req) => {
         return jsonResponse({ scheduledAt: a.at });
       }
       case 'walkover': {
+        const asks = await asksIn(admin, m.tournament_id);
         const { data: finished, error } = await admin.rpc('give_walkover', {
           p_match: m.id,
           p_admin: playerId,
@@ -259,6 +260,8 @@ Deno.serve(async (req) => {
             announceSchedules(admin, m.tournament_id),
             // The winner's next opponent may have withdrawn (0037): through again.
             announceWithdrawals(admin, m.tournament_id),
+            // An ask to take a place in a match now decided is off.
+            announceDecidedAsks(admin, m.tournament_id, asks),
           ]),
         );
         // Over now, by this walkover or one after it.

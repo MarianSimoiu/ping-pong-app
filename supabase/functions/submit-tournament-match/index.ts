@@ -21,7 +21,14 @@ import { tournamentResultByOrganizer, tournamentResultToConfirm } from '../_shar
 import { afterResponse, notifyEach, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
-import { announceSchedules, announceWithdrawals, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
+import {
+  announceDecidedAsks,
+  announceSchedules,
+  announceWithdrawals,
+  asksIn,
+  chooseNextMatchPace,
+  parsePace,
+} from '../_shared/schedule.ts';
 import { awardSeasonPoints } from '../_shared/season.ts';
 import { computeRatingUpdate, roundRating, type RatingRow } from '../_shared/engine.ts';
 
@@ -194,6 +201,7 @@ Deno.serve(async (req) => {
       total_rounds: totalRounds,
     };
 
+    const asks = await asksIn(admin, tournament.id);
     const { data: matchId, error: applyErr } = await admin.rpc('apply_tournament_result', { payload });
     if (applyErr) return jsonResponse({ error: applyErr.message }, 500);
     // Both players are told the result the organizer recorded.
@@ -214,6 +222,8 @@ Deno.serve(async (req) => {
     await afterResponse(announceRewards(admin, [node.player_a, node.player_b]));
     await afterResponse(announceSchedules(admin, tournament.id));
     await afterResponse(announceWithdrawals(admin, tournament.id));
+    // An ask to take a place in the match just decided is off (0037).
+    await afterResponse(announceDecidedAsks(admin, tournament.id, asks));
 
     // If that result finished the tournament, award WTA-style season points.
     const seasonPointsAwarded = await awardSeasonPoints(admin, tournament.id);

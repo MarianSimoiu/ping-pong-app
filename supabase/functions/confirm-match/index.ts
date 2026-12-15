@@ -33,7 +33,14 @@ import {
 import { afterResponse, notifyPlayers } from '../_shared/notify.ts';
 import { announceRewards } from '../_shared/rewards.ts';
 import { matchName } from '../_shared/rounds.ts';
-import { announceSchedules, announceWithdrawals, chooseNextMatchPace, parsePace } from '../_shared/schedule.ts';
+import {
+  announceDecidedAsks,
+  announceSchedules,
+  announceWithdrawals,
+  asksIn,
+  chooseNextMatchPace,
+  parsePace,
+} from '../_shared/schedule.ts';
 import { awardSeasonPoints } from '../_shared/season.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -194,6 +201,7 @@ Deno.serve(async (req) => {
     }
 
     // A tournament result also completes the bracket match and moves the winner on.
+    const asks = tournament ? await asksIn(admin, tournament.id) : [];
     const { error: confirmErr } = await admin.rpc(tournament ? 'confirm_tournament_result' : 'confirm_match', {
       payload: { match_id: matchId, events: update.events, ratings: update.ratings, challenges },
     });
@@ -223,6 +231,8 @@ Deno.serve(async (req) => {
       // withdrew: 0037); season points if that was the last match.
       await afterResponse(announceSchedules(admin, tournament.id));
       await afterResponse(announceWithdrawals(admin, tournament.id));
+      // An ask to take a place in the match just decided is off (0037).
+      await afterResponse(announceDecidedAsks(admin, tournament.id, asks));
       await awardSeasonPoints(admin, tournament.id);
     }
 

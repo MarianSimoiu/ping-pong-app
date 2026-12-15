@@ -209,7 +209,10 @@ through the same `give_tournament_seat` as the organizer's replace, except
 that the time stays as it was agreed rather than becoming the organizer's.
 The player asked can decline and the asker can take it back
 (`cancel_tournament_place_offer`); an ask goes when its match is decided
-(trigger) or the seat or the player asked is taken some other way. Or they
+(trigger) or the seat or the player asked is taken some other way, and the
+player asked is told (`announceDecidedAsks` compares the asks read before a
+result, a confirmation, a walkover or a withdrawal with the matches decided
+after it). Or they
 withdraw (`forfeit_tournament`, kept in `tournament_withdrawals`):
 `settle_withdrawals` gives every ready match with a withdrawn player to the
 other one as a walkover, at once or the moment the opponent is known: 0018's

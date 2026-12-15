@@ -3,7 +3,16 @@ import { assert, assertEquals } from 'jsr:@std/assert@1';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
 import type { PushMessage } from './messages.ts';
-import { ADMIN_ACTIONS, announceOverdue, announceSchedules, announceWithdrawals, parsePace, parseScheduleRequest } from './schedule.ts';
+import {
+  ADMIN_ACTIONS,
+  announceDecidedAsks,
+  announceOverdue,
+  announceSchedules,
+  announceWithdrawals,
+  asksIn,
+  parsePace,
+  parseScheduleRequest,
+} from './schedule.ts';
 
 type Row = Record<string, unknown>;
 type Note = { playerId: string; message: PushMessage };
@@ -147,6 +156,42 @@ Deno.test('a walkover because the opponent withdrew (0037): told to the player w
   assertEquals(sent.length, 2, 'once');
   // Never throws.
   assertEquals(await announceWithdrawals(fakeDb(tables, 'tournament_matches'), 't1', send), []);
+});
+
+Deno.test('an ask to take a place whose match was decided (0037): the player asked is told it is off', async () => {
+  const tables = {
+    tournaments: [{ id: 't1', name: 'Last Serve of 2026', size: 8 }],
+    players,
+    tournament_matches: [
+      { ...match('m1', 2, 'ana', 'ben', null, true), slot: 0, status: 'completed' }, // played after all
+      { ...match('m2', 2, 'cris', 'dan', null, true), slot: 1 }, // still to play
+      { ...match('m3', 3, 'ben', 'dan', null, true), slot: 1, status: 'completed' }, // third place: a walkover
+    ],
+    tournament_place_offers: [
+      { match_id: 'm2', tournament_id: 't1', from_player: 'cris', to_player: 'ana' },
+      { match_id: 'x9', tournament_id: 't2', from_player: 'ben', to_player: 'ana' },
+    ],
+  };
+  const before = [
+    { match_id: 'm1', from_player: 'ana', to_player: 'dan' },
+    { match_id: 'm2', from_player: 'cris', to_player: 'ana' },
+    { match_id: 'm3', from_player: 'ben', to_player: 'cris' },
+  ];
+  const sent: Note[] = [];
+  const send = (_: SupabaseClient, notes: Note[]) => (sent.push(...notes), Promise.resolve());
+  assertEquals(await announceDecidedAsks(fakeDb(tables), 't1', before, send), ['dan', 'cris']);
+  assertEquals(sent.map((n) => [n.playerId, n.message.title, n.message.body]), [
+    ['dan', "Last Serve of 2026: Ana's ask is off", "You don't need to take Ana's place in the semifinal any more."],
+    ['cris', "Last Serve of 2026: Ben's ask is off", "You don't need to take Ben's place in the third-place match any more."],
+  ]);
+  // Nothing asked before: nothing to read or tell. And it never throws.
+  assertEquals(await announceDecidedAsks(fakeDb(tables, 'tournament_matches'), 't1', [], send), []);
+  assertEquals(await announceDecidedAsks(fakeDb(tables, 'tournament_matches'), 't1', before, send), []);
+  assertEquals(sent.length, 2);
+
+  // The open asks, read before a change: the tournament's own; none when they can't be read.
+  assertEquals((await asksIn(fakeDb(tables), 't1')).map((o) => [o.match_id, o.from_player, o.to_player]), [['m2', 'cris', 'ana']]);
+  assertEquals(await asksIn(fakeDb(tables, 'tournament_place_offers'), 't1'), []);
 });
 
 Deno.test('choosing when to play (0034): a time, or as soon as possible', () => {
