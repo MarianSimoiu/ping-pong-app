@@ -667,7 +667,7 @@ export function demoBadges(): { badges: Record<string, PlayerBadge>; lines: Tier
 }
 
 // --- titles ------------------------------------------------------------------
-// The same catalog as the migrations (0015-0025); progress made up per player,
+// The same catalog as the migrations (0015-0038); progress made up per player,
 // plus the finished Autumn Open (Ana beat Ben in the final).
 
 const DEMO_CATALOG: Achievement[] = [
@@ -689,6 +689,7 @@ const DEMO_CATALOG: Achievement[] = [
   { code: 'unlucky', name: 'Unlucky', description: 'Lose the first match you play in a tournament', emoji: '🎲', target: 1, sort: 108 },
   { code: 'champion', name: 'Champion', description: 'Win a tournament', emoji: '🏆', target: 1, sort: 110 },
   { code: 'unkillable_demon_king', name: 'Unkillable Demon King', description: 'Win a tournament without losing a single game', emoji: '👹', target: 1, sort: 112 },
+  { code: 'zombie_king', name: 'Zombie King', description: "Get knocked out of a tournament, then win it in someone else's place", emoji: '🧟', target: 1, sort: 113 },
   { code: 'supernova', name: 'Supernova', description: "Win 3 tournaments in a row (skipping one doesn't break the run)", emoji: '🌟', target: 3, sort: 114 },
   { code: 'lunch_break_legend', name: 'Lunch Break Legend', description: 'Win 10 matches between 12:00 and 14:00', emoji: '🥪', target: 10, sort: 120 },
   { code: 'night_owl', name: 'Night Owl', description: 'Play a match after 20:00', emoji: '🦉', target: 1, sort: 130 },
