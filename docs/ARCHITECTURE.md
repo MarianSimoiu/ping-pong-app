@@ -386,7 +386,9 @@ Slayer win only over an opponent with 10 rated matches already played, set in
 matches against the same player with at least 80% won, set in
 `farmer_min_matches()` and `farmer_min_percent()`; `0025_supernova_unlucky.sql`
 adds Supernova, 3 tournaments won in a row of those a player takes part in,
-and Unlucky, losing the first match played in a tournament). Views work them out from
+and Unlucky, losing the first match played in a tournament;
+`0038_zombie_king.sql` adds Zombie King, a tournament won from a seat taken
+over after being knocked out of it, from `tournament_replacements`). Views work them out from
 the match history, so older matches count and nothing can be faked:
 `achievement_progress` (progress and when each was first completed),
 `tournament_honours` (who played each completed final) and `earned_titles`
